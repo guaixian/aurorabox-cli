@@ -307,3 +307,5 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            AURORABOX_RELEASE=${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}
