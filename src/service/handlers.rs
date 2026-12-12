@@ -1515,14 +1515,17 @@ pub async fn app_update(
 
     let previous = env!("CARGO_PKG_VERSION").to_string();
     let restarting = req.restart;
+    let mut restart_mode = serde_json::Value::Null;
     if restarting {
-        if let Err(e) = schedule_restart() {
-            log::warn!("auto restart after update failed: {}", e);
-        } else {
-            tokio::spawn(async {
-                tokio::time::sleep(std::time::Duration::from_millis(900)).await;
-                std::process::exit(0);
-            });
+        match request_restart() {
+            Ok(mode) => {
+                restart_mode = serde_json::Value::String(mode.to_string());
+                tokio::spawn(async {
+                    tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+                    std::process::exit(0);
+                });
+            }
+            Err(e) => log::warn!("auto restart after update failed: {}", e),
         }
     }
 
@@ -1532,7 +1535,27 @@ pub async fn app_update(
         "previous": previous,
         "installed": new_version,
         "restarting": restarting,
+        "restart_mode": restart_mode,
     })))
+}
+
+/// True when we were launched by the `core` supervisor (it will respawn us).
+fn running_under_core() -> bool {
+    std::env::var("AURORABOX_UNDER_CORE")
+        .map(|v| v == "1")
+        .unwrap_or(false)
+}
+
+/// Ask for a restart. Under the core supervisor we simply exit and let it
+/// relaunch the (possibly updated) binary. Otherwise spawn a detached copy
+/// ~2s from now so the port is released first.
+fn request_restart() -> anyhow::Result<&'static str> {
+    if running_under_core() {
+        Ok("core")
+    } else {
+        schedule_restart()?;
+        Ok("self")
+    }
 }
 
 /// Spawn a detached copy of ourselves ~2s from now (after the old process
@@ -1579,13 +1602,13 @@ fn schedule_restart() -> anyhow::Result<()> {
 
 /// POST /api/app/restart — restart the web service in place.
 pub async fn app_restart() -> Json<serde_json::Value> {
-    match schedule_restart() {
-        Ok(()) => {
+    match request_restart() {
+        Ok(mode) => {
             tokio::spawn(async {
                 tokio::time::sleep(std::time::Duration::from_millis(900)).await;
                 std::process::exit(0);
             });
-            Json(serde_json::json!({ "status": "restarting" }))
+            Json(serde_json::json!({ "status": "restarting", "via": mode }))
         }
         Err(e) => Json(serde_json::json!({ "status": "error", "error": e.to_string() })),
     }

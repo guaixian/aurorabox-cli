@@ -20,6 +20,15 @@ pub async fn start_web_server(host: &str, port: u16) -> anyhow::Result<()> {
     auth::init(&s);
     auth::override_with_env();
 
+    // Attach log tailers for engines that survived a web restart, so their
+    // logs keep flowing into the UI buffer.
+    for rec in crate::proxy::pidfile::list_running() {
+        if crate::proxy::pidfile::pid_alive(rec.pid) {
+            let path = crate::proxy::process::engine_log_path(&rec.name);
+            crate::proxy::monitor::start_monitor_file(rec.pid, &path);
+        }
+    }
+
     // Auto-start the engine if requested in settings.
     if s.auto_start && !crate::proxy::process::is_running() {
         let s2 = s.clone();

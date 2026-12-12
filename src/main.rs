@@ -1,5 +1,7 @@
 use clap::Parser;
 
+mod supervisor;
+
 use aurorabox_cli::{cli, core, db, proxy, utils};
 #[cfg(feature = "web-server")]
 use aurorabox_cli::service;
@@ -12,6 +14,10 @@ fn main() -> anyhow::Result<()> {
     let cli = cli::Cli::parse();
 
     match cli.command {
+        Commands::Core { host, port } => {
+            supervisor::run_core(&host, port)?;
+        }
+
         Commands::Web { port, host } => {
             #[cfg(feature = "web-server")]
             {

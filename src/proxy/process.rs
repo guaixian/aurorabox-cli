@@ -40,19 +40,44 @@ pub fn start_singbox_named(
 
     log::info!("Launching sing-box: {} run -c {}", singbox, config_path);
 
-    let mut child = Command::new(&singbox)
-        .args(["run", "-c", config_path, "--disable-color"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+    // The engine writes its log to a file instead of pipes: this keeps it
+    // completely independent from the parent process (a web service restart
+    // must not disturb the running proxy). It also gets its own session.
+    let log_path = engine_log_path(name);
+    if let Some(parent) = std::path::Path::new(&log_path).parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if std::fs::metadata(&log_path).map(|m| m.len() > 5 * 1024 * 1024).unwrap_or(false) {
+        let _ = std::fs::write(&log_path, b"");
+    }
+    let log_out = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+        .map_err(|e| anyhow::anyhow!("open engine log failed: {}", e))?;
+    let log_err = log_out.try_clone().map_err(|e| anyhow::anyhow!("clone log handle failed: {}", e))?;
+
+    let mut cmd = Command::new(&singbox);
+    cmd.args(["run", "-c", config_path, "--disable-color"])
+        .stdout(Stdio::from(log_out))
+        .stderr(Stdio::from(log_err));
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+                libc::setsid();
+                Ok(())
+            });
+        }
+    }
+    let mut child = cmd
         .spawn()
         .map_err(|e| anyhow::anyhow!("Failed to spawn sing-box: {}", e))?;
 
     let pid = child.id();
     log::info!("sing-box started with PID: {}", pid);
-
-    // Take stdout/stderr before moving child into ProcessState
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
 
     // Main engine child lives in PROCESS; named instances get their own map
     // so starting an instance never clobbers the main engine's handle.
@@ -85,10 +110,15 @@ pub fn start_singbox_named(
         }
     }
 
-    // Start monitoring
-    super::monitor::start_monitor(pid, stdout, stderr);
+    // Start monitoring by tailing the engine log file
+    super::monitor::start_monitor_file(pid, &log_path);
 
     Ok(())
+}
+
+/// Per-engine log file path.
+pub fn engine_log_path(name: &str) -> String {
+    format!("{}/logs/sing-box-{}.log", crate::core::config_dir(), name)
 }
 
 /// Stop the running sing-box process.

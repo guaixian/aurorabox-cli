@@ -84,3 +84,44 @@ pub async fn wait_for_exit() {
 pub fn has_exited() -> bool {
     EXIT_FLAG.load(Ordering::SeqCst)
 }
+
+/// Tail the engine log file into the log buffer until the process exits.
+pub fn start_monitor_file(pid: u32, log_path: &str) {
+    let path = log_path.to_string();
+    std::thread::spawn(move || {
+        use std::io::{BufRead, BufReader, Seek, SeekFrom};
+        let mut file = match std::fs::OpenOptions::new().read(true).open(&path) {
+            Ok(f) => f,
+            Err(e) => {
+                log::debug!("engine log not readable: {}", e);
+                return;
+            }
+        };
+        let _ = file.seek(SeekFrom::End(0));
+        let mut reader = BufReader::new(file);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) => {
+                    if !crate::proxy::pidfile::pid_alive(pid) {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                }
+                Ok(_) => {
+                    let l = line.trim_end();
+                    if !l.is_empty() {
+                        log::info!("[sing-box:{}] {}", pid, l);
+                        scan_for_bind_error(l);
+                        #[cfg(feature = "web-server")]
+                        crate::service::logbuf::push_line(&format!("[sing-box:{}] {}", pid, l));
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        EXIT_FLAG.store(true, Ordering::SeqCst);
+        log::info!("sing-box (PID: {}) monitor ended", pid);
+    });
+}

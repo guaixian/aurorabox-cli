@@ -30,6 +30,20 @@ pub enum Commands {
         host: String,
     },
 
+    /// Run the supervisor core (recommended for systemd/supervisor deployments)
+    ///
+    /// The core is a stable process that launches and watches the main web
+    /// service. Online updates replace the web binary; the core restarts it.
+    Core {
+        /// Host for the underlying web service
+        #[arg(long, default_value = "127.0.0.1")]
+        host: String,
+
+        /// Port for the underlying web service
+        #[arg(long, default_value = "8080")]
+        port: u16,
+    },
+
     /// Start the sing-box proxy engine
     ///
     /// Generates config and launches sing-box. With --daemon, forks to

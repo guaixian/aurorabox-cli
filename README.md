@@ -199,6 +199,55 @@ aurorabox instances stop node-b
 
 ---
 
+## 进程守护（推荐 supervisor / systemd）
+
+在线更新需要替换正在运行的程序文件。为避免「Text file busy」以及与 supervisor 的重启冲突，推荐用 **core 守护模式**：
+
+```bash
+aurorabox core --host 0.0.0.0 --port 8080
+```
+
+进程结构：
+
+```
+supervisor / systemd
+   └── aurorabox core        （稳定进程，不建议在线替换）
+          └── aurorabox web  （主服务，可被在线更新替换）
+                 └── sing-box（代理引擎，独立会话，跨重启存活）
+```
+
+- core 监控主服务，异常退出自动拉起（指数退避），收到 SIGTERM/SIGINT 时会先停掉主服务再退出
+- 面板「更新 AuroraBox 程序」替换的是 **web** 二进制；重启时 web 退出 → core 用新版本自动拉起
+- 代理引擎（sing-box）写文件日志、独立会话，**web/core 重启不影响正在运行的代理**
+
+supervisor 配置示例（`/etc/supervisor/conf.d/aurorabox.conf`）：
+
+```ini
+[program:aurorabox]
+command=/usr/local/bin/aurorabox core --host 0.0.0.0 --port 8080
+autostart=true
+autorestart=true
+startsecs=3
+stopsignal=TERM
+stopasgroup=true
+killasgroup=true
+environment=AURORABOX_WEB_USER="admin",AURORABOX_WEB_PASSWORD="your-password"
+stdout_logfile=/var/log/aurorabox.log
+redirect_stderr=true
+```
+
+systemd 示例：
+
+```ini
+[Service]
+ExecStart=/usr/local/bin/aurorabox core --host 0.0.0.0 --port 8080
+Restart=always
+RestartSec=3
+KillMode=mixed
+```
+
+> 使用 core 模式后，更新程序**不需要停止 supervisor**；只有升级 core 自身时才需要短暂重启 supervisor。
+
 ## 在线更新
 
 在面板「设置 → 引擎」中可以：
