@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # ── Build stage ────────────────────────────────────────────────
-FROM rust:1.83-slim AS builder
+FROM rust:1-slim-bookworm AS builder
 ARG TARGETARCH=amd64
 ARG SING_BOX_VERSION=1.13.13
 
