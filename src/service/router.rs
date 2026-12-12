@@ -6,6 +6,19 @@ use axum::{
 
 use super::handlers;
 
+/// Prevent browsers/proxies from caching API responses.
+async fn no_cache_api(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let mut resp = next.run(req).await;
+    resp.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    resp
+}
+
 /// Create the full Axum router with all API routes and static file serving
 pub fn create_router() -> Router {
     let api = Router::new()
@@ -91,7 +104,9 @@ pub fn create_router() -> Router {
         .route("/api/health", get(handlers::health_check));
 
     // Protect all API endpoints with optional bearer-token auth.
-    let api = api.layer(middleware::from_fn(super::auth::middleware));
+    let api = api
+        .layer(middleware::from_fn(super::auth::middleware))
+        .layer(middleware::from_fn(no_cache_api));
 
     // Merge API routes and serve static files as fallback
     Router::new()

@@ -1034,6 +1034,22 @@ createApp({
       if (pollMisc) { clearInterval(pollMisc); pollMisc = null; }
     }
     onMounted(async () => {
+      // Detect a stale cached page (old HTML served by browser/proxy cache).
+      try {
+        const v = await fetch('/api/version', { cache: 'no-store' }).then(r => r.json());
+        const serverVer = v.cli_version || '';
+        const htmlVer = window.__APP_VERSION__ || '';
+        if (serverVer && htmlVer && serverVer !== htmlVer) {
+          if (!sessionStorage.getItem('ab_cache_reload')) {
+            sessionStorage.setItem('ab_cache_reload', '1');
+            const url = location.pathname + '?v=' + encodeURIComponent(serverVer) + location.hash;
+            location.replace(url);
+            return;
+          }
+          toast(`界面缓存较旧（页面 ${htmlVer} / 程序 ${serverVer}），请按 Ctrl+F5 强制刷新`, 6000);
+        }
+      } catch(e) { /* server may not answer yet */ }
+
       try {
         await api('/api/status');
         loginRequired.value = false;
