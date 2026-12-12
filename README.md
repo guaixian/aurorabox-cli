@@ -1,210 +1,217 @@
 # AuroraBox CLI
 
-A command-line sing-box proxy manager with optional web UI, extracted from the [AuroraBox](https://github.com/OneOhCloud/AuroraBox) desktop application.
+基于 **Rust + Vue 3** 的 sing-box 代理管理工具，带 Web 管理面板，专为**无桌面 Linux / 服务器 / 软路由 / NAS** 设计。
 
-## Features
+> 内嵌 sing-box 引擎 · 多实例并行 · 多节点测速 · 系统代理 · Web 登录保护 · Docker 多架构镜像
 
-- **Proxy Engine**: Start/stop/reload sing-box with rule-based, global, or TUN mode
-- **Config Generation**: Auto-generate sing-box `config.json` from templates + proxy servers (rule-sets served from embedded local `.srs` files — works offline)
-- **Database Management**: Add/remove/list proxy servers, subscriptions, and proxy groups
-- **Share-link Import**: `ss://`, `ss` legacy/base64, `socks5://`, `http://`, `vless://`, `trojan://`, `hysteria2://`/`hy2://` (incl. v2rayN exports without password), `vmess://`, and base64-encoded subscription bodies
-- **System Proxy**: Starting the engine (rule/global) points the OS proxy at the local port automatically — macOS (networksetup) and Linux (GNOME gsettings) — and restores it on stop (`--no-system-proxy` / UI toggle to opt out)
-- **Live Traffic**: Real-time up/down speed from the sing-box clash API
-- **Per-Node Test**: Latency/connectivity test (HTTP 204) for each node via the clash API, in the servers page
-- **Web Server**: Pure-Rust axum + Vue 3 web UI (embedded, works fully offline; no Tauri/Node needed)
-- **Web Login**: Optional username/password protection for the panel (env vars or Settings → 安全)
-- **Embedded Engine**: sing-box is embedded into the binary where available (auto-extracted on first run)
-- **Docker**: Multi-arch image (`linux/amd64`, `linux/arm64`) published to GHCR
-- **Connectivity Test**: Test HTTP and SOCKS5 through any local forwarding port from the web panel
-- **Multi-Instance**: Run several sing-box proxies at once, each with its own HTTP+SOCKS mixed port (web panel at `/multi` or `aurorabox instances ...`)
-- **Single Binary**: No external dependencies except sing-box itself
+---
 
-## Architecture
+## ✨ 功能特性
 
-```
-┌─────────────────────────────────────┐
-│  CLI (clap)                         │
-├─────────────────────────────────────┤
-│  Service Layer (axum, optional)     │  ← REST API + embedded frontend
-├─────────────────────────────────────┤
-│  Proxy Layer (std::process)         │  ← sing-box process lifecycle
-├─────────────────────────────────────┤
-│  Core Layer (serde_json)            │  ← Config template merging
-├─────────────────────────────────────┤
-│  Database Layer (rusqlite/SQLite)   │  ← Proxy/subscription storage
-└─────────────────────────────────────┘
-```
+- **纯 Rust 后端**（axum）+ **Vue 3 前端**（内嵌，无需 Node/Tauri/浏览器联网）
+- **内嵌 sing-box**：可执行文件内置引擎，首次运行自动释放，无需单独安装
+- **代理模式**：`rule` 分流 / `global` 全局 / `tun` 虚拟网卡（需 root）
+- **多实例并行**：同时运行多个 sing-box，每个实例独立 HTTP+SOCKS 端口（10808 起自动分配），不同程序走不同节点
+- **节点测速 / 连通性测试**：单节点或全部节点测延迟（无需启动主引擎，自动使用临时引擎）
+- **系统代理**：macOS（networksetup）/ Linux GNOME（gsettings）自动设置与恢复，可开关
+- **实时流量**：上下行速率 + 累计流量（基于 clash API）
+- **多协议导入**：`ss` / `socks5` / `http` / `vless` / `trojan` / `hysteria2(hy2)` / `vmess`，支持 v2rayN 导出格式与 base64 订阅原文
+- **Web 登录保护**：用户名 + 密码（Bearer Token），可在面板内配置
+- **离线规则集**：内置 CN 分流规则（`.srs`），无需联网下载
+- **多平台发布**：Linux / macOS / Windows，Docker `linux/amd64` + `linux/arm64`
 
-Three layers, pluggable:
-- **Core**: Generates sing-box config.json from templates + user data
-- **Proxy**: Launches/monitors sing-box via `std::process`
-- **Service**: Optional axum web server (only when `--web-server` flag)
+---
 
-## Installation
+## 📦 安装
 
-### From Source
+### 方式一：下载发行版二进制（推荐）
+
+前往 [Releases](https://github.com/guaixian/aurorabox-cli/releases/latest) 下载对应平台：
+
+| 平台 | 架构 | 文件 |
+|------|------|------|
+| Linux | x86_64 | `aurorabox-linux-amd64.tar.gz`（musl 静态，任意发行版） |
+| Linux | ARM64 | `aurorabox-linux-arm64.tar.gz` |
+| macOS | Intel | `aurorabox-macos-amd64.tar.gz` |
+| macOS | Apple Silicon | `aurorabox-macos-arm64.tar.gz` |
+| Windows | x86_64 | `aurorabox-windows-amd64.zip` |
 
 ```bash
-git clone git@github.com:guaixian/aurorabox-cli.git
-cd aurorabox-cli
+# Linux / macOS
+tar xzf aurorabox-linux-amd64.tar.gz
+sudo mv aurorabox /usr/local/bin/
+aurorabox --version
+```
+
+无需另外安装 sing-box —— 引擎已内嵌，首次运行自动释放到 `~/.local/share/aurorabox/bin/`。
+
+### 方式二：Docker（多架构）
+
+```bash
+docker run -d --name aurorabox \
+  -p 8080:8080 \
+  -e AURORABOX_WEB_USER=admin \
+  -e AURORABOX_WEB_PASSWORD=你的密码 \
+  -v aurorabox-data:/root/.config/aurorabox \
+  ghcr.io/guaixian/aurorabox-cli:latest
+```
+
+打开 `http://服务器IP:8080` 即可。镜像支持 `linux/amd64` 与 `linux/arm64`。
+
+### 方式三：源码构建
+
+```bash
+# 内嵌 sing-box：把对应平台的 sing-box 放到项目根目录（或指定 SING_BOX_BINARY）
+cp /path/to/sing-box ./sing-box
 cargo build --release
+
+# 构建时也可自动下载（支持代理环境变量）
+HTTPS_PROXY=http://127.0.0.1:10808 cargo build --release
 ```
 
-### Install sing-box
+产物：`target/release/aurorabox`
+
+---
+
+## 🚀 快速开始（命令行）
 
 ```bash
-# Auto-download
-aurorabox install
+# 导入节点（v2rayN 导出的 hy2/vmess/vless 等分享链接均可，支持多行/base64 订阅）
+aurorabox import 'hysteria2://password@host:443?sni=host&obfs=salamander&obfs-password=xxx#我的节点'
+aurorabox import --file links.txt
 
-# Or manually place sing-box in PATH or ~/.local/share/aurorabox/bin/
-```
-
-## Quick Start
-
-```bash
-# Add a proxy server
-aurorabox add proxy socks5 --name "My Proxy" --server 127.0.0.1 --port 1080
-aurorabox add proxy ss --name "SS Node" --server example.com --port 8388 --password "mypass" --method aes-256-gcm
-
-# List proxies
+# 查看节点
 aurorabox list proxies
 
-# Generate config (dry run)
-aurorabox generate --mode rule
-
-# Start the proxy engine
-aurorabox start --mode rule
-
-# Check status
-aurorabox status
-
-# Start with web UI
-aurorabox start --mode rule --web-server --port 8080
-
-# Or web-only
-aurorabox web --port 8080
-
-# Stop
-aurorabox stop
-```
-
-## Commands
-
-| Command | Description |
-|---------|-------------|
-| `start --mode rule\|global\|tun` | Start proxy engine |
-| `stop` | Stop proxy engine |
-| `reload` | Reload config (SIGHUP) |
-| `status` | Show engine state |
-| `add sub <url>` | Add subscription |
-| `add proxy <proto>` | Add proxy server (ss/socks5/http/trojan/vless/hysteria2) |
-| `list subscriptions\|proxies\|groups` | List stored items |
-| `remove subscription\|proxy\|group <id>` | Remove item |
-| `generate --mode rule\|global\|tun` | Generate config to stdout |
-| `install [--version x.y.z]` | Download sing-box binary |
-| `web --port 8080` | Start web server |
-| `instances add\|remove\|list\|start\|stop` | Manage multi-instance proxies |
-
-## Proxy Protocols
-
-| Protocol | sing-box type | Example |
-|----------|--------------|---------|
-| `ss` | shadowsocks | `aurorabox add proxy ss --name ... --server ... --port ... --password ... --method aes-256-gcm` |
-| `socks5` | socks | `aurorabox add proxy socks5 --name ... --server ... --port ...` |
-| `http` | http | `aurorabox add proxy http --name ... --server ... --port ...` |
-| `trojan` | trojan | `aurorabox add proxy trojan --name ... --server ... --port ... --password ...` |
-| `vless` | vless | `aurorabox add proxy vless --name ... --server ... --port ... --uuid ...` |
-| `hysteria2` | hysteria2 | `aurorabox add proxy hysteria2 --name ... --server ... --port ... --password ...` |
-
-## Web API
-
-When running with `--web-server`, the following REST API is available:
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/api/status` | Engine state |
-| POST | `/api/start` | Start engine `{"mode": "rule"}` |
-| POST | `/api/stop` | Stop engine |
-| POST | `/api/reload` | Reload config |
-| GET | `/api/subscriptions` | List subscriptions |
-| POST | `/api/subscriptions` | Add subscription |
-| GET | `/api/proxies` | List proxy servers |
-| POST | `/api/proxies` | Add proxy server |
-| GET | `/api/groups` | List proxy groups |
-| POST | `/api/groups` | Add proxy group |
-| GET | `/api/test/ports` | Local forwarding ports (main engine + instances) |
-| POST | `/api/test/local` | Test HTTP+SOCKS through a local port `{"port":6789}` |
-| GET | `/api/instances` | List multi-instance proxies with runtime status |
-| POST | `/api/instances` | Add instance `{"name":"node-b","proxy":"<id>","port":10809}` |
-| DELETE | `/api/instances?name=x` | Remove instance (stops it first) |
-| POST | `/api/instances/start` | Start instance `{"name":"node-b"}` |
-| POST | `/api/instances/stop` | Stop instance `{"name":"node-b"}` |
-| GET | `/api/health` | Health check |
-| GET | `/multi` | Multi-instance management web panel |
-
-## Multi-Instance Mode
-
-Desktop clients normally allow only one sing-box at a time (everything goes
-through `10808`). AuroraBox CLI can run **several sing-box processes at once**,
-each listening on its own mixed port (HTTP+SOCKS on the same port), so you can
-point different apps at different nodes simultaneously.
-
-### Via the Web Panel
-
-Open the main UI and navigate to <http://127.0.0.1:8080/multi>:
-
-- Create instances (optionally bound to a proxy server / subscription)
-- Start/stop each instance independently
-- Copy the `http://127.0.0.1:<port>` / `socks5://127.0.0.1:<port>` address
-
-### Via the CLI
-
-```bash
-# Import a node (e.g. a v2rayN-exported hysteria2 link)
-aurorabox import 'hy2://password@host:443?sni=host&obfs=salamander&obfs-password=xxx#name'
-
-# Find its identifier
-aurorabox list proxies
-
-# Create + start an instance pinned to that node (port auto-allocated from 10808)
-aurorabox instances add node-b --proxy <identifier>
-aurorabox instances start node-b --daemon
-
-# Use it: http://127.0.0.1:10808 or socks5://127.0.0.1:10808
-
-# The main engine stays on 6789 and is unaffected
+# 启动主引擎（rule 分流；--daemon 后台运行）
 aurorabox start --mode rule --daemon
-aurorabox status      # shows all running instances
+# 代理地址：http://127.0.0.1:6789  socks5://127.0.0.1:6789
+
+# 状态 / 停止 / 重启 / 重载
+aurorabox status
+aurorabox stop
+aurorabox restart
+aurorabox reload
+
+# 启动 Web 面板
+aurorabox web --port 8080            # 默认仅本机
+aurorabox web --host 0.0.0.0         # 允许局域网访问
+
+# 多实例：同时运行多个节点
+aurorabox instances add node-b --proxy <节点ID>   # 端口自动从 10808 分配
+aurorabox instances start node-b --daemon
+aurorabox instances list
 aurorabox instances stop node-b
 ```
 
-Ports are auto-allocated from `10808` upward; each instance also gets a unique
-clash API port and cache file. Instance state survives across CLI invocations
-via a pidfile (`~/.config/aurorabox/run/instances.json`), so
-`aurorabox instances stop` works even for daemons started earlier.
+---
 
-## Configuration
+## 🖥️ Web 管理面板
 
-- Config directory: `~/.config/aurorabox/`
-- Database: `~/.config/aurorabox/data.db`
-- Runtime state (pidfile): `~/.config/aurorabox/run/instances.json`
-- sing-box binary: auto-detected from PATH or `~/.local/share/aurorabox/bin/sing-box`
-- Set `SING_BOX_PATH` environment variable to override sing-box location
+5+1 个页面：
 
-## Build Options
+| 页面 | 功能 |
+|------|------|
+| **概览** | 引擎电源开关（Rules / Global / TUN）、运行状态、实时上下行、节点列表（含延迟）、多实例摘要、日志 |
+| **服务器** | 导入分享链接、节点列表、**单节点测速 / 全部测速**、设为当前、删除 |
+| **多实例** | 创建 / 启动 / 停止 / 删除实例，复制代理地址 |
+| **连通性** | 对本地转发端口做 HTTP / SOCKS5 连通性测试（主引擎 + 所有实例 + 自定义端口） |
+| **日志** | 实时日志（自动刷新可暂停）、下载 |
+| **设置** | 代理模式/端口、允许局域网、自动系统代理、延迟测试地址、自动启动引擎、清除系统代理、重启引擎、**Web 登录保护**、关于信息 |
 
-```bash
-# Full build with web server
-cargo build --release
+### Web 登录保护
 
-# Minimal build (no web server, smaller binary)
-cargo build --release --no-default-features
-```
+两种方式开启：
 
-## Database Compatibility
+1. **环境变量**（推荐 Docker）
+   ```bash
+   AURORABOX_WEB_USER=admin AURORABOX_WEB_PASSWORD=secret aurorabox web
+   ```
+2. **面板内配置**：设置 → 安全 → 开启「Web 登录保护」，设置用户名与密码（立即生效）
 
-The SQLite database schema is identical to AuroraBox desktop. Data can be shared between the CLI and desktop versions.
+启用后 `/api/*` 需要 Token，静态登录页保持可访问；Token 有效期 7 天，支持退出登录。
 
-## License
+---
 
-Same as AuroraBox.
+## ⚙️ 命令行命令总览
+
+| 命令 | 说明 |
+|------|------|
+| `start --mode rule\|global\|tun [--daemon]` | 启动引擎 |
+| `stop` / `restart` / `reload` | 停止 / 重启 / 重载（sing-box 无热重载，reload 即重启） |
+| `status` | 引擎与实例状态（JSON） |
+| `add proxy <proto>` | 手动添加节点（ss/socks5/http/trojan/vless/hysteria2） |
+| `add sub <url>` | 添加订阅 |
+| `import [链接...] [--file f]` | 导入分享链接 / 订阅内容 |
+| `list proxies\|subscriptions\|groups` | 列表 |
+| `remove proxy\|subscription\|group <id>` | 删除 |
+| `generate --mode ... [-o file]` | 生成 sing-box 配置（dry-run） |
+| `install [--version x] [--dir d]` | 安装 sing-box（已内嵌时直接释放） |
+| `web [--port 8080] [--host 0.0.0.0]` | 启动 Web 面板 |
+| `instances add\|list\|start\|stop\|remove` | 多实例管理 |
+
+---
+
+## 🔌 REST API 摘要
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/status` | 引擎状态（`kind`: idle/starting/running/stopping/failed） |
+| POST | `/api/start` | 启动 `{"mode":"rule","port":6789,"system_proxy":true}` |
+| POST | `/api/stop` / `/api/reload` / `/api/engine/restart` | 停止 / 重载 / 重启 |
+| GET/POST/DELETE | `/api/proxies` | 节点增删查 |
+| POST | `/api/proxies/import` | 导入分享链接 `{"text":"..."}` |
+| POST | `/api/proxies/activate` | 设为当前节点 |
+| POST | `/api/proxies/test` | 节点测速 `{"identifiers":[...],"url":...,"timeout_ms":5000}` |
+| GET/POST/DELETE | `/api/instances` | 多实例增删查 |
+| POST | `/api/instances/start\|stop` | 启停实例 |
+| GET | `/api/test/ports` / POST `/api/test/local` | 本地端口连通性测试 |
+| GET | `/api/logs` / `/api/traffic` | 日志 / 实时流量 |
+| GET/POST | `/api/settings` | 面板设置 |
+| POST | `/api/login` / `/api/logout` | 登录 / 登出 |
+| GET | `/api/system` | 平台信息与 root 状态 |
+
+---
+
+## 🗂️ 数据与配置
+
+| 路径 | 说明 |
+|------|------|
+| `~/.config/aurorabox/data.db` | SQLite 数据库（节点/订阅） |
+| `~/.config/aurorabox/settings.json` | 面板设置 |
+| `~/.config/aurorabox/config.json` | 主引擎配置 |
+| `~/.config/aurorabox/config-<port>.json` | 多实例配置 |
+| `~/.config/aurorabox/run/instances.json` | 运行实例 pidfile |
+| `~/.local/share/aurorabox/bin/sing-box` | 释放/安装的引擎二进制 |
+| `~/.local/share/aurorabox/rulesets/` | 释放的本地规则集 |
+
+---
+
+## 🖥️ 多平台说明
+
+- **Linux**：amd64 / arm64，musl 静态二进制，不受 glibc 版本限制；系统代理支持 GNOME（gsettings）
+- **macOS**：Intel / Apple Silicon；系统代理走 networksetup（HTTP/HTTPS/SOCKS）
+- **Windows**：x64
+- **Docker**：`linux/amd64`、`linux/arm64`
+- **Android**：无官方安装包；可在 **Termux** 中使用 `aurorabox-linux-arm64.tar.gz`（静态二进制）
+- **iOS**：不支持 —— 系统禁止后台常驻代理服务，本项目为本地服务 + Web 面板形态
+
+---
+
+## ❓ 常见问题
+
+**TUN 模式启动失败？** TUN 需要 root 权限：`sudo ./aurorabox web`。非 root 时面板会给出提示。
+
+**端口被占用（PORT_OCCUPIED）？** 6789（或自定义端口）被其他程序占用。到「设置」更换端口，或先停掉占用进程。
+
+**全局模式不生效？** 切换模式后引擎需要重启。面板在引擎运行中切换模式会提示自动重启；CLI 用 `aurorabox restart`。
+
+**系统代理没设置？** 仅 `rule`/`global` 模式且「自动设置系统代理」开启时才设置；`--no-system-proxy` 可禁用。停止引擎会自动恢复。
+
+**如何完全离线构建？** 把对应平台的 sing-box 放到项目根目录（`./sing-box` 或 `./sing-box.exe`）后执行 `cargo build --release`，构建不再联网。
+
+---
+
+## 许可证
+
+与原 AuroraBox 项目一致。
