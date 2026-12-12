@@ -18,6 +18,14 @@
 .vt-wrap{position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:3000;display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none}
 .vt-item{background:var(--bg-card);border:.5px solid var(--border-s);color:var(--text);padding:8px 16px;border-radius:var(--r);font-size:12px;font-weight:500;box-shadow:0 8px 28px rgba(0,0,0,.3);animation:vt .2s ease;max-width:76vw}
 @keyframes vt{from{opacity:0;transform:translateY(-8px)}}
+.login-page{height:100vh;display:flex;align-items:center;justify-content:center;background:var(--bg-window)}
+.login-card{background:var(--bg-card);border:.5px solid var(--border);border-radius:14px;padding:30px 28px;width:min(360px,calc(100vw - 40px));display:flex;flex-direction:column;box-shadow:0 18px 50px rgba(0,0,0,.18)}
+.login-logo{width:46px;height:46px;border-radius:12px;background:linear-gradient(135deg,var(--blue),var(--purple));display:flex;align-items:center;justify-content:center;font-size:23px;margin:0 auto 10px}
+.login-title{font-size:19px;font-weight:700;text-align:center}
+.login-sub{color:var(--text2);font-size:12px;text-align:center;margin:4px 0 18px}
+.login-field{margin-bottom:10px}
+.login-err{color:var(--red);font-size:12px;margin-bottom:10px}
+.login-btn{width:100%;justify-content:center;padding:8px 0;margin-top:4px}
 .vspin{display:inline-block;width:12px;height:12px;border:2px solid var(--text3);border-top-color:transparent;border-radius:50%;animation:vsp .7s linear infinite;vertical-align:-1px}
 @keyframes vsp{to{transform:rotate(360deg)}}
 .vin{border-radius:var(--r-sm);border:.5px solid var(--border);background:var(--bg-card);width:100%;color:var(--text);padding:6px 9px;font-family:inherit;font-size:12px;box-sizing:border-box;outline:none}
@@ -36,7 +44,23 @@
 </head>
 <body>
 <div id="app" v-cloak>
-  <div class="aurorabox-desktop-shell">
+  <!-- 登录页（独立页面，未登录时不渲染任何应用内容） -->
+  <div class="login-page" v-if="!authChecked">
+    <div class="login-card" style="align-items:center"><div class="vspin"></div></div>
+  </div>
+  <div class="login-page" v-else-if="loginRequired">
+    <div class="login-card">
+      <div class="login-logo">⚡</div>
+      <div class="login-title">AuroraBox</div>
+      <div class="login-sub">管理面板已启用账号保护，请登录</div>
+      <div class="login-field"><input class="vin" v-model="loginUser" placeholder="用户名" @keyup.enter="doLogin" autocomplete="username"></div>
+      <div class="login-field"><input class="vin" type="password" v-model="loginPass" placeholder="密码" @keyup.enter="doLogin" autocomplete="current-password"></div>
+      <div v-if="loginErr" class="login-err">{{ loginErr }}</div>
+      <button class="btn primary login-btn" @click="doLogin">登 录</button>
+    </div>
+  </div>
+
+  <div class="aurorabox-desktop-shell" v-else>
     <aside class="aurorabox-sidebar">
       <div class="aurorabox-sidebar-top" style="flex:1">
         <div class="sidebar-section-label">Main</div>
@@ -420,23 +444,6 @@
     </div>
   </div>
 
-  <div class="vm-ovl" v-if="loginRequired">
-    <div class="vm-box" style="max-width:360px">
-      <h3>需要登录</h3>
-      <p style="margin-bottom:14px">AuroraBox 管理面板已启用账号保护</p>
-      <div style="margin-bottom:10px">
-        <input class="vin" v-model="loginUser" placeholder="用户名" @keyup.enter="doLogin" autocomplete="username">
-      </div>
-      <div style="margin-bottom:10px">
-        <input class="vin" type="password" v-model="loginPass" placeholder="密码" @keyup.enter="doLogin" autocomplete="current-password">
-      </div>
-      <div v-if="loginErr" style="color:var(--red);font-size:12px;margin-bottom:8px">{{ loginErr }}</div>
-      <div class="vm-acts">
-        <button class="btn primary" @click="doLogin">登录</button>
-      </div>
-    </div>
-  </div>
-
   <div class="vt-wrap">
     <div v-for="t in toasts" :key="t.id" class="vt-item" @click="dismissToast(t)">{{t.msg}}</div>
   </div>
@@ -560,11 +567,14 @@ createApp({
       finally { starting.value = false; }
     }
 
+    const authChecked = ref(false);
     const loginRequired = ref(false);
     const loginUser = ref(localStorage.getItem('ab_user') || 'admin');
     const loginPass = ref('');
     const loginErr = ref('');
     window.addEventListener('aurora-unauthorized', () => {
+      stopPolling();
+      authChecked.value = true;
       if (!loginRequired.value) { loginRequired.value = true; loginErr.value = ''; }
     });
     async function doLogin() {
@@ -580,13 +590,15 @@ createApp({
         localStorage.setItem('ab_token', d.token || '');
         localStorage.setItem('ab_user', loginUser.value);
         loginRequired.value = false;
+        authChecked.value = true;
         loginPass.value = '';
         toast('登录成功');
-        loadStatus(); loadInfo(); loadProxies(); refresh(); loadLogs(); loadTestPorts(); loadSystem(); loadSettings();
+        startPolling();
       } catch(e) { loginErr.value = e.message; }
     }
     async function doLogout() {
       try { await post('/api/logout'); } catch(e) {}
+      stopPolling();
       localStorage.removeItem('ab_token');
       loginRequired.value = true;
     }
@@ -844,19 +856,35 @@ createApp({
       return '✗ ' + (r.error || ('HTTP '+r.status)) + (r.ms ? ' · '+r.ms+'ms' : '');
     }
 
-    onMounted(()=>{
+    let pollStatus = null, pollLogs = null, pollMisc = null;
+    function startPolling() {
+      if (pollStatus) return;
       loadStatus(); loadInfo(); loadProxies(); refresh(); loadLogs(); loadTestPorts(); loadSystem(); loadSettings();
-      setInterval(loadStatus,2000);
-      setInterval(()=>{ if(autoLogs.value) loadLogs(); },2000);
-      setInterval(loadTraffic, 2000);
-      setInterval(()=>{ if(page.value==='instances') refresh(); if(page.value==='test') loadTestPorts(); },4000);
+      pollStatus = setInterval(loadStatus, 2000);
+      pollLogs = setInterval(()=>{ if(autoLogs.value) loadLogs(); }, 2000);
+      pollMisc = setInterval(()=>{ loadTraffic(); if(page.value==='instances') refresh(); if(page.value==='test') loadTestPorts(); }, 4000);
+    }
+    function stopPolling() {
+      if (pollStatus) { clearInterval(pollStatus); pollStatus = null; }
+      if (pollLogs) { clearInterval(pollLogs); pollLogs = null; }
+      if (pollMisc) { clearInterval(pollMisc); pollMisc = null; }
+    }
+    onMounted(async () => {
+      try {
+        await api('/api/status');
+        loginRequired.value = false;
+      } catch (e) {
+        loginRequired.value = (String(e.message) === 'UNAUTHORIZED');
+      }
+      authChecked.value = true;
+      if (!loginRequired.value) startPolling();
     });
 
     return {
       page,nav,toasts,dismissToast,modal,modalPick,
       engine,engineLabel,starting,toggleEngine,traffic,settings,persist,setMode,isRoot,onSettingsModeChange,mLabel,toggleSysproxy,
       saveSettings,loadSettings,toggleAllowLan,toggleAutoStart,clearSysproxyNow,restartEngineNow,sysInfo,
-      loginRequired,loginUser,loginPass,loginErr,doLogin,doLogout,getToken,secPass,
+      authChecked,loginRequired,loginUser,loginPass,loginErr,doLogin,doLogout,getToken,secPass,
       proxies,loadProxies,badgeClass,badgeText,impOpen,impText,importing,doImport,activateProxy,delProxy,
       testingProxies,testProxy,testAllProxies,delayChip,
       instances,instOpen,instForm,createInstance,actInstance,delInstance,refresh,runningInstances,copyAddr,
