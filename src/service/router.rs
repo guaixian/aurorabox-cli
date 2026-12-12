@@ -75,6 +75,11 @@ pub fn create_router() -> Router {
         // Engine install/probe
         .route("/api/engine/probe", get(handlers::engine_probe))
         .route("/api/engine/install", post(handlers::engine_install))
+        .route("/api/engine/latest", get(handlers::engine_latest))
+        .route("/api/engine/update", post(handlers::engine_update))
+        .route("/api/app/latest", get(handlers::app_latest))
+        .route("/api/app/update", post(handlers::app_update))
+        .route("/api/app/restart", post(handlers::app_restart))
         // Theme (no-op)
         .route("/api/theme", post(handlers::set_theme))
         // Database proxy

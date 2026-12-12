@@ -2,11 +2,11 @@
 
 基于 **Rust + Vue 3** 的 sing-box 代理管理工具，带 Web 管理面板，专为**无桌面 Linux / 服务器 / 软路由 / NAS** 设计。
 
-> 内嵌 sing-box 引擎 · 多实例并行 · 多节点测速 · 系统代理 · Web 登录保护 · Docker 多架构镜像
+> 内嵌 sing-box 引擎 · 多实例并行 · 多节点测速 · 系统代理 · Web 登录保护 · 在线自更新 · Docker 多架构镜像
 
 ---
 
-## ✨ 功能特性
+## 功能特性
 
 - **纯 Rust 后端**（axum）+ **Vue 3 前端**（内嵌，无需 Node/Tauri/浏览器联网）
 - **内嵌 sing-box**：可执行文件内置引擎，首次运行自动释放，无需单独安装
@@ -18,11 +18,12 @@
 - **多协议导入**：`ss` / `socks5` / `http` / `vless` / `trojan` / `hysteria2(hy2)` / `vmess`，支持 v2rayN 导出格式与 base64 订阅原文
 - **Web 登录保护**：用户名 + 密码（Bearer Token），可在面板内配置
 - **离线规则集**：内置 CN 分流规则（`.srs`），无需联网下载
+- **在线更新**：面板内一键更新 sing-box 引擎与 AuroraBox 程序（支持直连 / 本地端口 / 指定节点下载，sha256 校验）
 - **多平台发布**：Linux / macOS / Windows，Docker `linux/amd64` + `linux/arm64`
 
 ---
 
-## 📦 安装
+## 安装
 
 ### 方式一：下载发行版二进制（推荐）
 
@@ -73,7 +74,7 @@ HTTPS_PROXY=http://127.0.0.1:10808 cargo build --release
 
 ---
 
-## 🚀 快速开始（命令行）
+## 快速开始（命令行）
 
 ```bash
 # 导入节点（v2rayN 导出的 hy2/vmess/vless 等分享链接均可，支持多行/base64 订阅）
@@ -106,7 +107,7 @@ aurorabox instances stop node-b
 
 ---
 
-## 🖥️ Web 管理面板
+## Web 管理面板
 
 5+1 个页面：
 
@@ -133,7 +134,7 @@ aurorabox instances stop node-b
 
 ---
 
-## ⚙️ 命令行命令总览
+## 命令行命令总览
 
 | 命令 | 说明 |
 |------|------|
@@ -152,7 +153,7 @@ aurorabox instances stop node-b
 
 ---
 
-## 🔌 REST API 摘要
+## REST API 摘要
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
@@ -173,7 +174,7 @@ aurorabox instances stop node-b
 
 ---
 
-## 🗂️ 数据与配置
+## 数据与配置
 
 | 路径 | 说明 |
 |------|------|
@@ -187,7 +188,7 @@ aurorabox instances stop node-b
 
 ---
 
-## 🖥️ 多平台说明
+## 多平台说明
 
 - **Linux**：amd64 / arm64，musl 静态二进制，不受 glibc 版本限制；系统代理支持 GNOME（gsettings）
 - **macOS**：Intel / Apple Silicon；系统代理走 networksetup（HTTP/HTTPS/SOCKS）
@@ -198,7 +199,17 @@ aurorabox instances stop node-b
 
 ---
 
-## ❓ 常见问题
+## 在线更新
+
+在面板「设置 → 引擎」中可以：
+
+- **sing-box 引擎更新**：检查并安装 sing-box 最新官方版本（会校验新版本可运行后替换）
+- **AuroraBox 程序更新**：从本项目 Releases 下载最新版并替换当前程序（sha256 校验），更新后可一键重启服务生效
+- **更新下载方式**：直连 / 本地转发端口 / 指定节点（自动启动临时引擎下载），适合不能直连 GitHub 的网络
+
+> 手动更新的引擎会优先于内嵌版本（写入 `.prefer-cached` 标记），旧版本自动备份为 `sing-box.bak`。
+
+## 常见问题
 
 **TUN 模式启动失败？** TUN 需要 root 权限：`sudo ./aurorabox web`。非 root 时面板会给出提示。
 

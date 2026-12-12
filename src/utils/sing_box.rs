@@ -11,6 +11,14 @@ static EMBEDDED_SING_BOX: &[u8] =
 /// 2. Check SING_BOX_PATH environment variable
 /// 3. Check "sing-box" in PATH
 pub fn sing_box_path() -> String {
+    // A manually updated (downloaded) binary takes precedence over the
+    // embedded one when the marker file is present.
+    let cached = cached_singbox_path();
+    if cached.exists() && prefer_cached_marker().exists() {
+        log::debug!("Using manually updated sing-box: {}", cached.display());
+        return cached.to_string_lossy().to_string();
+    }
+
     // Use embedded binary if available
     if EMBEDDED_SING_BOX.len() > 1024 {
         let cached = cached_singbox_path();
@@ -51,8 +59,22 @@ pub fn sing_box_path() -> String {
     "sing-box".to_string()
 }
 
+/// Marker that makes the cached binary take precedence over the embedded one.
+pub fn prefer_cached_marker() -> PathBuf {
+    cached_singbox_path().with_file_name(".prefer-cached")
+}
+
+/// Remember that the cached binary was manually updated.
+pub fn set_prefer_cached() {
+    let marker = prefer_cached_marker();
+    if let Some(parent) = marker.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(&marker, b"1");
+}
+
 /// Path where the embedded sing-box binary is cached
-fn cached_singbox_path() -> PathBuf {
+pub fn cached_singbox_path() -> PathBuf {
     let home = std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
         .unwrap_or_else(|_| ".".to_string());

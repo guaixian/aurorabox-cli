@@ -137,8 +137,6 @@ pub fn patch_rule_set_cdn(config: &mut Value) {
 
     // 3. Add inline fallback rules (same as desktop)
     let inline_rules: Vec<Value> = vec![
-        // DNS hijack prevention
-        serde_json::json!({"protocol": "dns", "outbound": "dns-out"}),
         // Private IPs → direct
         serde_json::json!({
             "ip_is_private": true,

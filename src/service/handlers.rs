@@ -1039,6 +1039,563 @@ async fn fetch_clash_connections(api_port: u16, secret: &str) -> Option<(u64, u6
 }
 
 // ============================================================
+// sing-box engine update
+// ============================================================
+
+#[derive(Deserialize)]
+pub struct EngineProxyQuery {
+    #[serde(default)]
+    pub proxy: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct EngineUpdateRequest {
+    /// "direct" | "port:<n>" | "node:<identifier>"
+    #[serde(default)]
+    pub proxy: Option<String>,
+}
+
+fn platform_asset_name() -> &'static str {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    { "linux-amd64" }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    { "linux-arm64" }
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    { "darwin-amd64" }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    { "darwin-arm64" }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    { "windows-amd64" }
+    #[cfg(not(any(
+        all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")),
+        all(target_os = "macos", any(target_arch = "x86_64", target_arch = "aarch64")),
+        all(target_os = "windows", target_arch = "x86_64"),
+    )))]
+    { "linux-amd64" }
+}
+
+/// Resolve the "proxy" option into an HTTP proxy URL, optionally launching a
+/// temporary sing-box for a specific node. The returned guard must live until
+/// the download finishes.
+async fn resolve_download_proxy(
+    proxy: Option<&str>,
+) -> anyhow::Result<(Option<String>, Option<TestEngine>)> {
+    match proxy.unwrap_or("direct") {
+        "" | "direct" => Ok((None, None)),
+        p if p.starts_with("port:") => {
+            let port: u16 = p[5..].parse().map_err(|_| anyhow::anyhow!("无效端口"))?;
+            Ok((Some(format!("http://127.0.0.1:{}", port)), None))
+        }
+        p if p.starts_with("node:") => {
+            let id = &p[5..];
+            let db_path = crate::db::db_path();
+            let conn = crate::db::open(&db_path)?;
+            let server = crate::db::queries::get_proxy_server_by_identifier(&conn, id)?
+                .ok_or_else(|| anyhow::anyhow!("节点不存在"))?;
+            let ob = crate::core::outbound::build_outbound(&server)?;
+            crate::core::merger::servers::validate_outbound(&ob)
+                .map_err(|e| anyhow::anyhow!("节点配置无效: {}", e))?;
+            let te = start_test_engine(&[ob])?;
+            let url = format!("http://127.0.0.1:{}", te.mixed_port);
+            Ok((Some(url), Some(te)))
+        }
+        _ => Ok((None, None)),
+    }
+}
+
+fn download_client(proxy_url: Option<&str>) -> reqwest::Result<reqwest::Client> {
+    let mut b = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(600))
+        .user_agent("aurorabox-cli");
+    if let Some(p) = proxy_url {
+        b = b.proxy(reqwest::Proxy::all(p)?);
+    }
+    b.build()
+}
+
+#[derive(Deserialize)]
+struct GhAsset {
+    name: String,
+    browser_download_url: String,
+}
+#[derive(Deserialize)]
+struct GhRelease {
+    tag_name: String,
+    assets: Vec<GhAsset>,
+}
+
+async fn fetch_latest_release(client: &reqwest::Client) -> anyhow::Result<GhRelease> {
+    let resp = client
+        .get("https://api.github.com/repos/SagerNet/sing-box/releases/latest")
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| anyhow::anyhow!("请求 GitHub 失败: {}", e))?;
+    if !resp.status().is_success() {
+        anyhow::bail!("GitHub API 返回 {}", resp.status());
+    }
+    resp.json::<GhRelease>()
+        .await
+        .map_err(|e| anyhow::anyhow!("解析 GitHub 响应失败: {}", e))
+}
+
+/// GET /api/engine/latest?proxy=... — check the latest sing-box release.
+pub async fn engine_latest(
+    Query(q): Query<EngineProxyQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<ErrorResponse>)> {
+    let (proxy_url, _guard) = resolve_download_proxy(q.proxy.as_deref())
+        .await
+        .map_err(|e| (StatusCode::BAD_REQUEST, Json(ErrorResponse { error: e.to_string() })))?;
+    let client = download_client(proxy_url.as_deref())
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(ErrorResponse { error: e.to_string() })))?;
+    let rel = fetch_latest_release(&client)
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, Json(ErrorResponse { error: e.to_string() })))?;
+
+    let platform = platform_asset_name();
+    let url = rel
+        .assets
+        .iter()
+        .find(|a| a.name.contains(platform))
+        .map(|a| a.browser_download_url.clone());
+
+    let current = crate::utils::sing_box::get_singbox_version().unwrap_or_else(|_| "unknown".into());
+    Ok(Json(serde_json::json!({
+        "latest": rel.tag_name,
+        "latest_version": rel.tag_name.trim_start_matches('v'),
+        "current": current.lines().next().unwrap_or("unknown"),
+        "platform": platform,
+        "download_url": url,
+    })))
+}
+
+/// POST /api/engine/update — download and install the latest sing-box.
+pub async fn engine_update(
+    Json(req): Json<EngineUpdateRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<ErrorResponse>)> {
+    let err = |code: StatusCode, e: String| (code, Json(ErrorResponse { error: e }));
+
+    let (proxy_url, _guard) = resolve_download_proxy(req.proxy.as_deref())
+        .await
+        .map_err(|e| err(StatusCode::BAD_REQUEST, e.to_string()))?;
+    let client = download_client(proxy_url.as_deref())
+        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let rel = fetch_latest_release(&client)
+        .await
+        .map_err(|e| err(StatusCode::BAD_GATEWAY, e.to_string()))?;
+
+    let platform = platform_asset_name();
+    let asset = rel
+        .assets
+        .iter()
+        .find(|a| a.name.contains(platform))
+        .ok_or_else(|| err(StatusCode::NOT_FOUND, format!("未找到 {} 平台的 sing-box 资源", platform)))?;
+
+    let bytes = client
+        .get(&asset.browser_download_url)
+        .send()
+        .await
+        .map_err(|e| err(StatusCode::BAD_GATEWAY, format!("下载失败: {}", e)))?
+        .bytes()
+        .await
+        .map_err(|e| err(StatusCode::BAD_GATEWAY, format!("读取下载内容失败: {}", e)))?;
+
+    // Extract the sing-box binary into a temp dir
+    let tmp_dir = std::env::temp_dir().join(format!("aurorabox-update-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&tmp_dir);
+    let archive = tmp_dir.join(if asset.name.ends_with(".zip") { "sb.zip" } else { "sb.tar.gz" });
+    std::fs::write(&archive, &bytes)
+        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let extracted = tmp_dir.join("sing-box");
+    let extract_result = if asset.name.ends_with(".zip") {
+        extract_zip_binary(&archive, &extracted)
+    } else {
+        extract_tar_binary(&archive, &extracted)
+    };
+    if let Err(e) = extract_result {
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        return Err(err(StatusCode::INTERNAL_SERVER_ERROR, format!("解压失败: {}", e)));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = std::fs::metadata(&extracted) {
+            let mut perms = meta.permissions();
+            perms.set_mode(0o755);
+            let _ = std::fs::set_permissions(&extracted, perms);
+        }
+    }
+
+    // Verify the new binary runs
+    let version_out = std::process::Command::new(&extracted)
+        .arg("version")
+        .output()
+        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, format!("无法运行新版本: {}", e)))?;
+    if !version_out.status.success() {
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        return Err(err(StatusCode::INTERNAL_SERVER_ERROR, "新版本无法运行，已放弃更新".to_string()));
+    }
+    let new_version = String::from_utf8_lossy(&version_out.stdout)
+        .lines()
+        .next()
+        .unwrap_or("unknown")
+        .to_string();
+
+    // Install into the cached path (backup the old one) and pin it.
+    let dest = crate::utils::sing_box::cached_singbox_path();
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    }
+    let previous = crate::utils::sing_box::get_singbox_version().unwrap_or_else(|_| "unknown".into());
+    if dest.exists() {
+        let backup = dest.with_extension("bak");
+        let _ = std::fs::copy(&dest, &backup);
+    }
+    std::fs::copy(&extracted, &dest).map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    crate::utils::sing_box::set_prefer_cached();
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+
+    log::info!("sing-box updated: {} -> {}", previous.lines().next().unwrap_or("?"), new_version);
+    Ok(Json(serde_json::json!({
+        "status": "ok",
+        "latest": rel.tag_name,
+        "installed": new_version,
+        "previous": previous.lines().next().unwrap_or("unknown"),
+        "path": dest.display().to_string(),
+    })))
+}
+
+fn extract_tar_binary(archive: &std::path::Path, dest: &std::path::Path) -> anyhow::Result<()> {
+    let file = std::fs::File::open(archive)?;
+    let gz = flate2::read::GzDecoder::new(file);
+    let mut ar = tar::Archive::new(gz);
+    for entry in ar.entries()? {
+        let mut entry = entry?;
+        let path = entry.path()?.to_path_buf();
+        if path.file_name().map_or(false, |n| n == "sing-box" || n == "sing-box.exe") {
+            entry.unpack(dest)?;
+            return Ok(());
+        }
+    }
+    anyhow::bail!("压缩包中未找到 sing-box")
+}
+
+fn extract_zip_binary(archive: &std::path::Path, dest: &std::path::Path) -> anyhow::Result<()> {
+    let file = std::fs::File::open(archive)?;
+    let mut zip = zip::ZipArchive::new(file)?;
+    for i in 0..zip.len() {
+        let mut entry = zip.by_index(i)?;
+        let name = entry.name().to_string();
+        if name.ends_with("sing-box.exe") || name.ends_with("/sing-box") || name == "sing-box" {
+            let mut out = std::fs::File::create(dest)?;
+            std::io::copy(&mut entry, &mut out)?;
+            return Ok(());
+        }
+    }
+    anyhow::bail!("压缩包中未找到 sing-box")
+}
+
+// ============================================================
+// AuroraBox app self-update
+// ============================================================
+
+const APP_REPO: &str = "guaixian/aurorabox-cli";
+
+fn app_asset_name() -> &'static str {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    { "aurorabox-linux-amd64.tar.gz" }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    { "aurorabox-linux-arm64.tar.gz" }
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    { "aurorabox-macos-amd64.tar.gz" }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    { "aurorabox-macos-arm64.tar.gz" }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    { "aurorabox-windows-amd64.zip" }
+    #[cfg(not(any(
+        all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")),
+        all(target_os = "macos", any(target_arch = "x86_64", target_arch = "aarch64")),
+        all(target_os = "windows", target_arch = "x86_64"),
+    )))]
+    { "aurorabox-linux-amd64.tar.gz" }
+}
+
+async fn fetch_app_release(client: &reqwest::Client) -> anyhow::Result<GhRelease> {
+    let resp = client
+        .get(format!("https://api.github.com/repos/{}/releases/latest", APP_REPO))
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| anyhow::anyhow!("请求 GitHub 失败: {}", e))?;
+    if !resp.status().is_success() {
+        anyhow::bail!("GitHub API 返回 {}", resp.status());
+    }
+    resp.json::<GhRelease>().await.map_err(|e| anyhow::anyhow!("解析 GitHub 响应失败: {}", e))
+}
+
+fn hex_sha256(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(bytes);
+    h.finalize().iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+/// GET /api/app/latest?proxy=... — latest AuroraBox release.
+pub async fn app_latest(
+    Query(q): Query<EngineProxyQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<ErrorResponse>)> {
+    let (proxy_url, _guard) = resolve_download_proxy(q.proxy.as_deref())
+        .await
+        .map_err(|e| (StatusCode::BAD_REQUEST, Json(ErrorResponse { error: e.to_string() })))?;
+    let client = download_client(proxy_url.as_deref())
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(ErrorResponse { error: e.to_string() })))?;
+    let rel = fetch_app_release(&client)
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, Json(ErrorResponse { error: e.to_string() })))?;
+    let asset = app_asset_name();
+    let url = rel.assets.iter().find(|a| a.name == asset).map(|a| a.browser_download_url.clone());
+    Ok(Json(serde_json::json!({
+        "latest": rel.tag_name,
+        "latest_version": rel.tag_name.trim_start_matches('v'),
+        "current": env!("CARGO_PKG_VERSION"),
+        "platform": asset,
+        "download_url": url,
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct AppUpdateRequest {
+    #[serde(default)]
+    pub proxy: Option<String>,
+    /// Restart the service automatically after a successful update.
+    #[serde(default)]
+    pub restart: bool,
+}
+
+/// POST /api/app/update — download the latest AuroraBox release and replace
+/// the current executable (verified with the published sha256).
+pub async fn app_update(
+    Json(req): Json<AppUpdateRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<ErrorResponse>)> {
+    let err = |code: StatusCode, e: String| (code, Json(ErrorResponse { error: e }));
+
+    let (proxy_url, _guard) = resolve_download_proxy(req.proxy.as_deref())
+        .await
+        .map_err(|e| err(StatusCode::BAD_REQUEST, e.to_string()))?;
+    let client = download_client(proxy_url.as_deref())
+        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let rel = fetch_app_release(&client)
+        .await
+        .map_err(|e| err(StatusCode::BAD_GATEWAY, e.to_string()))?;
+
+    let asset_name = app_asset_name();
+    let asset = rel
+        .assets
+        .iter()
+        .find(|a| a.name == asset_name)
+        .ok_or_else(|| err(StatusCode::NOT_FOUND, format!("发布中未找到 {}", asset_name)))?;
+
+    let bytes = client
+        .get(&asset.browser_download_url)
+        .send()
+        .await
+        .map_err(|e| err(StatusCode::BAD_GATEWAY, format!("下载失败: {}", e)))?
+        .bytes()
+        .await
+        .map_err(|e| err(StatusCode::BAD_GATEWAY, format!("读取下载内容失败: {}", e)))?;
+
+    // Verify the sha256 published alongside the archive (best effort)
+    let sha_name = format!("{}.sha256", asset_name);
+    if let Some(sha_asset) = rel.assets.iter().find(|a| a.name == sha_name) {
+        if let Ok(resp) = client.get(&sha_asset.browser_download_url).send().await {
+            if let Ok(text) = resp.text().await {
+                let expected = text.split_whitespace().next().unwrap_or("").to_lowercase();
+                let actual = hex_sha256(&bytes);
+                if !expected.is_empty() && expected != actual {
+                    return Err(err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "校验失败：下载文件 sha256 与发布不一致，已中止".to_string(),
+                    ));
+                }
+            }
+        }
+    }
+
+    // Extract the aurorabox binary
+    let exe_dir = std::env::current_exe()
+        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .parent()
+        .map(|p| p.to_path_buf())
+        .ok_or_else(|| err(StatusCode::INTERNAL_SERVER_ERROR, "无法定位程序目录".to_string()))?;
+    let new_path = exe_dir.join(format!(".aurorabox.new-{}", std::process::id()));
+    let _ = std::fs::remove_file(&new_path);
+    let tmp_dir = std::env::temp_dir().join(format!("aurorabox-selfupdate-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&tmp_dir);
+    let archive = tmp_dir.join(if asset_name.ends_with(".zip") { "ab.zip" } else { "ab.tar.gz" });
+    std::fs::write(&archive, &bytes)
+        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let extract_result = if asset_name.ends_with(".zip") {
+        extract_named_zip(&archive, &new_path, "aurorabox")
+    } else {
+        extract_named_tar(&archive, &new_path, "aurorabox")
+    };
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    extract_result.map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, format!("解压失败: {}", e)))?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = std::fs::metadata(&new_path) {
+            let mut perms = meta.permissions();
+            perms.set_mode(0o755);
+            let _ = std::fs::set_permissions(&new_path, perms);
+        }
+    }
+
+    // Verify the new binary
+    let out = std::process::Command::new(&new_path)
+        .arg("--version")
+        .output()
+        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, format!("新版本无法运行: {}", e)))?;
+    if !out.status.success() {
+        let _ = std::fs::remove_file(&new_path);
+        return Err(err(StatusCode::INTERNAL_SERVER_ERROR, "新版本无法运行，已放弃更新".to_string()));
+    }
+    let new_version = String::from_utf8_lossy(&out.stdout).trim().to_string();
+
+    // Replace the running executable (rename trick works while running on
+    // Unix; on Windows the running exe can be renamed as well).
+    let current_exe = std::env::current_exe()
+        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let backup = current_exe.with_extension("old");
+    let _ = std::fs::remove_file(&backup);
+    if let Err(e) = std::fs::rename(&current_exe, &backup) {
+        let _ = std::fs::remove_file(&new_path);
+        return Err(err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("无法替换当前程序（{}）。请手动更新后重启。", e),
+        ));
+    }
+    if let Err(e) = std::fs::rename(&new_path, &current_exe) {
+        let _ = std::fs::rename(&backup, &current_exe);
+        return Err(err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("写入新版本失败（{}），已回滚。", e),
+        ));
+    }
+
+    let previous = env!("CARGO_PKG_VERSION").to_string();
+    let restarting = req.restart;
+    if restarting {
+        if let Err(e) = schedule_restart() {
+            log::warn!("auto restart after update failed: {}", e);
+        } else {
+            tokio::spawn(async {
+                tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+                std::process::exit(0);
+            });
+        }
+    }
+
+    Ok(Json(serde_json::json!({
+        "status": "ok",
+        "latest": rel.tag_name,
+        "previous": previous,
+        "installed": new_version,
+        "restarting": restarting,
+    })))
+}
+
+/// Spawn a detached copy of ourselves ~2s from now (after the old process
+/// has exited and released the listen port).
+fn schedule_restart() -> anyhow::Result<()> {
+    let exe = std::env::current_exe()?;
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let log_path = std::env::temp_dir().join("aurorabox-restart.log");
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let mut cmd = std::process::Command::new("sh");
+        cmd.arg("-c")
+            .arg("sleep 2; exec \"$0\" \"$@\"")
+            .arg(exe)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(log);
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            });
+        }
+        cmd.spawn()?;
+    }
+    #[cfg(not(unix))]
+    {
+        std::process::Command::new(&exe)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(log)
+            .spawn()?;
+    }
+    Ok(())
+}
+
+/// POST /api/app/restart — restart the web service in place.
+pub async fn app_restart() -> Json<serde_json::Value> {
+    match schedule_restart() {
+        Ok(()) => {
+            tokio::spawn(async {
+                tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+                std::process::exit(0);
+            });
+            Json(serde_json::json!({ "status": "restarting" }))
+        }
+        Err(e) => Json(serde_json::json!({ "status": "error", "error": e.to_string() })),
+    }
+}
+
+fn extract_named_tar(archive: &std::path::Path, dest: &std::path::Path, name: &str) -> anyhow::Result<()> {
+    let file = std::fs::File::open(archive)?;
+    let gz = flate2::read::GzDecoder::new(file);
+    let mut ar = tar::Archive::new(gz);
+    for entry in ar.entries()? {
+        let mut entry = entry?;
+        let path = entry.path()?.to_path_buf();
+        let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if fname == name || fname == format!("{}.exe", name) {
+            entry.unpack(dest)?;
+            return Ok(());
+        }
+    }
+    anyhow::bail!("压缩包中未找到 {}", name)
+}
+
+fn extract_named_zip(archive: &std::path::Path, dest: &std::path::Path, name: &str) -> anyhow::Result<()> {
+    let file = std::fs::File::open(archive)?;
+    let mut zip = zip::ZipArchive::new(file)?;
+    for i in 0..zip.len() {
+        let mut entry = zip.by_index(i)?;
+        let ename = entry.name().to_string();
+        if ename == name || ename.ends_with(&format!("/{}", name)) || ename.ends_with(&format!("{}.exe", name)) {
+            let mut out = std::fs::File::create(dest)?;
+            std::io::copy(&mut entry, &mut out)?;
+            return Ok(());
+        }
+    }
+    anyhow::bail!("压缩包中未找到 {}", name)
+}
+
+// ============================================================
 // Additional endpoints for full frontend compatibility
 // ============================================================
 
@@ -1114,6 +1671,7 @@ pub struct ProxyTestRequest {
 /// is not running. Killed and cleaned up on drop.
 struct TestEngine {
     child: std::process::Child,
+    mixed_port: u16,
     api_port: u16,
     secret: String,
     config_path: String,
@@ -1137,6 +1695,14 @@ fn start_test_engine(valid: &[serde_json::Value]) -> anyhow::Result<TestEngine> 
     let api_port = crate::core::instances::find_free_port(39200, &[mixed_port]);
     let secret = "aurorabox-test";
 
+    // Route the temp engine's mixed inbound through the first node so it can
+    // also be used as an HTTP proxy (e.g. for engine/app downloads).
+    let final_tag = valid
+        .first()
+        .and_then(|ob| ob.get("tag"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("direct")
+        .to_string();
     let mut outbounds: Vec<serde_json::Value> = valid.to_vec();
     outbounds.push(serde_json::json!({"type":"direct","tag":"direct"}));
 
@@ -1149,7 +1715,7 @@ fn start_test_engine(valid: &[serde_json::Value]) -> anyhow::Result<TestEngine> 
         "inbounds": [{ "type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": mixed_port }],
         "outbounds": outbounds,
         "route": {
-            "final": "direct",
+            "final": final_tag,
             "auto_detect_interface": true,
             "default_domain_resolver": "system"
         },
@@ -1187,7 +1753,7 @@ fn start_test_engine(valid: &[serde_json::Value]) -> anyhow::Result<TestEngine> 
         std::thread::sleep(std::time::Duration::from_millis(150));
     }
 
-    Ok(TestEngine { child, api_port, secret: secret.to_string(), config_path })
+    Ok(TestEngine { child, mixed_port, api_port, secret: secret.to_string(), config_path })
 }
 
 /// POST /api/proxies/test — per-node latency/connectivity test.

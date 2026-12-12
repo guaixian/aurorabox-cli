@@ -26,6 +26,9 @@
 .login-field{margin-bottom:10px}
 .login-err{color:var(--red);font-size:12px;margin-bottom:10px}
 .login-btn{width:100%;justify-content:center;padding:8px 0;margin-top:4px}
+.i{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vertical-align:-2px;flex-shrink:0}
+.i-sm{width:12px;height:12px}
+.i-fill{fill:currentColor;stroke:none}
 .vspin{display:inline-block;width:12px;height:12px;border:2px solid var(--text3);border-top-color:transparent;border-radius:50%;animation:vsp .7s linear infinite;vertical-align:-1px}
 @keyframes vsp{to{transform:rotate(360deg)}}
 .vin{border-radius:var(--r-sm);border:.5px solid var(--border);background:var(--bg-card);width:100%;color:var(--text);padding:6px 9px;font-family:inherit;font-size:12px;box-sizing:border-box;outline:none}
@@ -44,13 +47,37 @@
 </head>
 <body>
 <div id="app" v-cloak>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 9.5 12 3l9 6.5V20a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></symbol>
+    <symbol id="i-servers" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></symbol>
+    <symbol id="i-instances" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5z"/><path d="m3 13 9 5 9-5"/></symbol>
+    <symbol id="i-test" viewBox="0 0 24 24"><path d="M4 7h13m0 0-3-3m3 3-3 3"/><path d="M20 17H7m0 0 3-3m-3 3 3 3"/></symbol>
+    <symbol id="i-logs" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34H9a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V9a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></symbol>
+    <symbol id="i-zap" viewBox="0 0 24 24"><path d="M13 2 4 14h6l-1 8 9-12h-6l1-8z"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5-11-6.5z"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 6"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M17 6l2 2"/></symbol>
+  </svg>
   <!-- 登录页（独立页面，未登录时不渲染任何应用内容） -->
   <div class="login-page" v-if="!authChecked">
     <div class="login-card" style="align-items:center"><div class="vspin"></div></div>
   </div>
+  <div class="login-page" v-else-if="restarting">
+    <div class="login-card" style="align-items:center">
+      <div class="vspin"></div>
+      <div class="login-sub" style="margin-top:12px">服务正在重启，请稍候…</div>
+    </div>
+  </div>
   <div class="login-page" v-else-if="loginRequired">
     <div class="login-card">
-      <div class="login-logo">⚡</div>
+      <div class="login-logo"><svg class="i i-fill" style="width:24px;height:24px;color:#fff"><use href="#i-zap"/></svg></div>
       <div class="login-title">AuroraBox</div>
       <div class="login-sub">管理面板已启用账号保护，请登录</div>
       <div class="login-field"><input class="vin" v-model="loginUser" placeholder="用户名" @keyup.enter="doLogin" autocomplete="username"></div>
@@ -65,7 +92,7 @@
       <div class="aurorabox-sidebar-top" style="flex:1">
         <div class="sidebar-section-label">Main</div>
         <button v-for="n in nav" :key="n.id" class="aurorabox-sidebar-item" :data-active="page===n.id" @click="page=n.id">
-          <span style="font-size:15px;width:22px;text-align:center;flex-shrink:0">{{n.icon}}</span>
+          <svg class="i" style="width:16px;height:16px"><use :href="'#i-'+n.id"/></svg>
           <span class="aurorabox-sidebar-label">{{n.label}}</span>
         </button>
         <div class="sidebar-spacer"></div>
@@ -156,9 +183,9 @@
         <!-- ═══ SERVERS（原版：toolbar + data-table）═══ -->
         <template v-if="page==='servers'">
           <div class="toolbar">
-            <button class="btn primary" @click="impOpen=!impOpen">＋ 导入</button>
-            <button class="btn" @click="loadProxies">⟳</button>
-            <button class="btn" :disabled="testingProxies" @click="testAllProxies"><span v-if="testingProxies" class="vspin"></span> ⚡ 全部测速</button>
+            <button class="btn primary" @click="impOpen=!impOpen"><svg class="i"><use href="#i-plus"/></svg> 导入</button>
+            <button class="btn" @click="loadProxies" title="刷新"><svg class="i"><use href="#i-refresh"/></svg></button>
+            <button class="btn" :disabled="testingProxies" @click="testAllProxies"><span v-if="testingProxies" class="vspin"></span><svg class="i"><use href="#i-zap"/></svg> 全部测速</button>
             <span style="flex:1"></span>
             <span class="text-muted" style="font-size:11px">{{proxies.length}} 个节点</span>
           </div>
@@ -197,15 +224,15 @@
                 </tr>
               </tbody>
             </table>
-            <div class="empty-state" v-else>暂无节点 —— 点击「＋ 导入」粘贴分享链接</div>
+            <div class="empty-state" v-else>暂无节点 —— 点击「导入」粘贴分享链接</div>
           </div>
         </template>
 
         <!-- ═══ INSTANCES ═══ -->
         <template v-if="page==='instances'">
           <div class="toolbar">
-            <button class="btn primary" @click="instOpen=!instOpen">＋ 新建实例</button>
-            <button class="btn" @click="refresh">⟳</button>
+            <button class="btn primary" @click="instOpen=!instOpen"><svg class="i"><use href="#i-plus"/></svg> 新建实例</button>
+            <button class="btn" @click="refresh" title="刷新"><svg class="i"><use href="#i-refresh"/></svg></button>
             <span style="flex:1"></span>
             <span class="text-muted" style="font-size:11px">{{runningInstances}}/{{instances.length}} 运行中</span>
           </div>
@@ -256,7 +283,7 @@
         <template v-if="page==='test'">
           <div class="toolbar">
             <button class="btn primary" :disabled="testingAll" @click="runAll"><span v-if="testingAll" class="vspin"></span> 全部测试</button>
-            <button class="btn" @click="loadTestPorts">⟳ 刷新端口</button>
+            <button class="btn" @click="loadTestPorts"><svg class="i"><use href="#i-refresh"/></svg> 刷新端口</button>
             <span style="flex:1"></span>
             <input class="vin" style="width:min(300px,40vw)" v-model="targetUrl" placeholder="测试目标 URL" title="测试目标">
           </div>
@@ -300,10 +327,10 @@
         <!-- ═══ LOGS ═══ -->
         <template v-if="page==='logs'">
           <div class="toolbar">
-            <button class="btn" @click="loadLogs">⟳ 立即刷新</button>
-            <button class="btn" @click="autoLogs=!autoLogs">{{autoLogs?'⏸ 暂停':'▶ 自动'}}</button>
+            <button class="btn" @click="loadLogs"><svg class="i"><use href="#i-refresh"/></svg> 立即刷新</button>
+            <button class="btn" @click="autoLogs=!autoLogs"><svg class="i"><use :href="autoLogs?'#i-pause':'#i-play'"/></svg>{{autoLogs?' 暂停':' 自动'}}</button>
             <span style="flex:1"></span>
-            <button class="btn" @click="downloadLogs">⤓ 下载</button>
+            <button class="btn" @click="downloadLogs"><svg class="i"><use href="#i-download"/></svg> 下载</button>
           </div>
           <div class="vlog" style="max-height:calc(100vh - 150px)">{{logsText||'（暂无日志 —— 引擎未运行）'}}</div>
         </template>
@@ -381,6 +408,35 @@
                 </div>
                 <button class="btn sm" :disabled="starting" @click="restartEngineNow"><span v-if="starting" class="vspin"></span> 重启</button>
               </div>
+              <div class="list-row" style="cursor:default;gap:12px;flex-wrap:wrap">
+                <div class="grow" style="min-width:160px">
+                  <div style="font-size:13px">sing-box 引擎更新</div>
+                  <div class="text-muted" style="font-size:11px">当前 {{ sbShort || '未知' }}<span v-if="sbLatest"> · 最新 {{ sbLatest }}</span></div>
+                </div>
+                <button class="btn sm" :disabled="checkingUpd" @click="checkEngineLatest"><span v-if="checkingUpd" class="vspin"></span> 检查更新</button>
+              </div>
+              <div class="list-row" style="cursor:default;gap:12px;flex-wrap:wrap">
+                <div class="grow" style="min-width:160px">
+                  <div style="font-size:13px">更新下载方式</div>
+                  <div class="text-muted" style="font-size:11px">直连 / 本地端口 / 指定节点（临时引擎下载）</div>
+                </div>
+                <select class="vin" style="width:230px" v-model="updProxy">
+                  <option v-for="o in updOptions" :key="o.v" :value="o.v">{{ o.t }}</option>
+                </select>
+                <button class="btn sm primary" :disabled="updatingEngine" @click="updateEngine">
+                  <svg class="i"><use href="#i-download"/></svg><span v-if="updatingEngine" class="vspin"></span> 更新到最新
+                </button>
+              </div>
+              <div class="list-row" style="cursor:default;gap:12px;flex-wrap:wrap">
+                <div class="grow" style="min-width:160px">
+                  <div style="font-size:13px">AuroraBox 程序更新</div>
+                  <div class="text-muted" style="font-size:11px">当前 v{{ cliVersion }}<span v-if="appLatest"> · 最新 {{ appLatest }}</span></div>
+                </div>
+                <button class="btn sm" :disabled="checkingApp" @click="checkAppLatest"><span v-if="checkingApp" class="vspin"></span> 检查更新</button>
+                <button class="btn sm primary" :disabled="updatingApp" @click="updateApp">
+                  <svg class="i"><use href="#i-download"/></svg><span v-if="updatingApp" class="vspin"></span> 更新到最新
+                </button>
+              </div>
             </div>
           </div>
           <div class="settings-group">
@@ -457,12 +513,12 @@ createApp({
   setup() {
     const page = ref('home');
     const nav = [
-      { id:'home',      icon:'◎', label:'概览' },
-      { id:'servers',   icon:'⊞', label:'服务器' },
-      { id:'instances', icon:'⧉', label:'多实例' },
-      { id:'test',      icon:'⇄', label:'连通性' },
-      { id:'logs',      icon:'≡', label:'日志' },
-      { id:'settings',  icon:'⚙', label:'设置' },
+      { id:'home',      label:'概览' },
+      { id:'servers',   label:'服务器' },
+      { id:'instances', label:'多实例' },
+      { id:'test',      label:'连通性' },
+      { id:'logs',      label:'日志' },
+      { id:'settings',  label:'设置' },
     ];
 
     const getToken = () => localStorage.getItem('ab_token') || '';
@@ -565,6 +621,97 @@ createApp({
       try { await post('/api/engine/restart'); toast('引擎已重启'); await loadStatus(); }
       catch(e) { ask('重启失败', e.message, '知道了', null); }
       finally { starting.value = false; }
+    }
+
+    const sbLatest = ref('');
+    const updProxy = ref('direct');
+    const checkingUpd = ref(false);
+    const updatingEngine = ref(false);
+    const updOptions = computed(() => {
+      const opts = [{ v:'direct', t:'直连（不使用代理）' }];
+      for (const p of testPorts.value.filter(x => x.running)) {
+        opts.push({ v:'port:'+p.port, t:`本地端口：${p.name} (${p.port})` });
+      }
+      for (const p of proxies.value) {
+        opts.push({ v:'node:'+p.identifier, t:`节点：${p.name}（临时引擎）` });
+      }
+      return opts;
+    });
+    function updProxyLabel() {
+      return (updOptions.value.find(o => o.v === updProxy.value) || {}).t || '直连';
+    }
+    const appLatest = ref('');
+    const checkingApp = ref(false);
+    const updatingApp = ref(false);
+    const restarting = ref(false);
+    async function checkAppLatest() {
+      checkingApp.value = true;
+      try {
+        const d = await api('/api/app/latest?proxy=' + encodeURIComponent(updProxy.value));
+        appLatest.value = d.latest || '';
+        toast(`AuroraBox 最新版本：${d.latest}（当前 v${d.current}）`);
+      } catch(e) { ask('检查更新失败', e.message, '知道了', null); }
+      finally { checkingApp.value = false; }
+    }
+    async function doAppRestart() {
+      restarting.value = true;
+      try {
+        await fetch('/api/app/restart', {
+          method: 'POST',
+          headers: getToken() ? { Authorization: 'Bearer ' + getToken() } : {},
+        });
+      } catch(e) { /* 服务会主动断开，忽略 */ }
+      const started = Date.now();
+      const timer = setInterval(async () => {
+        try {
+          const r = await fetch('/api/health');
+          if (r.ok) { clearInterval(timer); location.reload(); return; }
+        } catch(e) {}
+        if (Date.now() - started > 30000) {
+          clearInterval(timer);
+          restarting.value = false;
+          ask('重启超时', '服务未能自动恢复，请手动重启 aurorabox。', '知道了', null);
+        }
+      }, 1000);
+    }
+    async function updateApp() {
+      const ok = await ask('更新 AuroraBox', `将通过「${updProxyLabel()}」下载并安装最新程序版本。\n更新完成后需要重启服务生效。`, ['开始更新','取消'], 'warn');
+      if (!ok) return;
+      updatingApp.value = true;
+      try {
+        const d = await post('/api/app/update', { proxy: updProxy.value, restart: false });
+        appLatest.value = d.latest || appLatest.value;
+        toast(`程序已更新：v${d.previous} → ${d.installed}`);
+        const restart = await ask('更新完成', '新版本已安装，是否立即重启服务以应用新版本？');
+        if (restart) await doAppRestart();
+      } catch(e) { ask('更新失败', e.message, '知道了', null); }
+      finally { updatingApp.value = false; }
+    }
+    async function checkEngineLatest() {
+      checkingUpd.value = true;
+      try {
+        const d = await api('/api/engine/latest?proxy=' + encodeURIComponent(updProxy.value));
+        sbLatest.value = d.latest || '';
+        toast(`最新版本：${d.latest}（当前 ${d.current}）`);
+        await loadInfo();
+      } catch(e) { ask('检查更新失败', e.message, '知道了', null); }
+      finally { checkingUpd.value = false; }
+    }
+    async function updateEngine() {
+      const ok = await ask('更新 sing-box', `将通过「${updProxyLabel()}」下载并安装最新 sing-box。\n更新过程中请勿关闭页面。`, ['开始更新','取消'], 'warn');
+      if (!ok) return;
+      updatingEngine.value = true;
+      try {
+        const d = await post('/api/engine/update', { proxy: updProxy.value });
+        sbLatest.value = d.latest || sbLatest.value;
+        toast(`已更新：${d.previous} → ${d.installed}`);
+        await loadInfo();
+        if (engine.kind === 'running') {
+          const restart = await ask('需要重启引擎', '新版本已安装，是否立即重启引擎使其生效？');
+          if (restart) await restartEngineNow();
+        }
+      } catch(e) { ask('更新失败', e.message, '知道了', null); }
+      finally { updatingEngine.value = false; }
     }
 
     const authChecked = ref(false);
@@ -689,7 +836,7 @@ createApp({
     const testingProxies = ref(false);
     function delayChip(p) {
       if (p._busy) return { cls:'idle', txt:'测速中' };
-      if (p._err) return { cls:'err', txt:'✗ '+p._err };
+      if (p._err) return { cls:'err', txt:'× '+p._err };
       if (p._delay != null) return { cls: p._delay<=800 ? 'ok' : (p._delay<=2000 ? 'warn' : 'err'), txt: p._delay+'ms' };
       return null;
     }
@@ -852,8 +999,8 @@ createApp({
     function chipClass(r) { return !r ? 'idle' : (r.ok ? 'ok' : 'err'); }
     function chipText(r) {
       if (!r) return '未测';
-      if (r.ok) return '✓ ' + (r.status||204) + ' · ' + r.ms + 'ms';
-      return '✗ ' + (r.error || ('HTTP '+r.status)) + (r.ms ? ' · '+r.ms+'ms' : '');
+      if (r.ok) return '成功 ' + (r.status) + ' · ' + r.ms + 'ms';
+      return '失败 ' + (r.error || ('HTTP '+r.status)) + (r.ms ? ' · '+r.ms+'ms' : '');
     }
 
     let pollStatus = null, pollLogs = null, pollMisc = null;
@@ -862,7 +1009,7 @@ createApp({
       loadStatus(); loadInfo(); loadProxies(); refresh(); loadLogs(); loadTestPorts(); loadSystem(); loadSettings();
       pollStatus = setInterval(loadStatus, 2000);
       pollLogs = setInterval(()=>{ if(autoLogs.value) loadLogs(); }, 2000);
-      pollMisc = setInterval(()=>{ loadTraffic(); if(page.value==='instances') refresh(); if(page.value==='test') loadTestPorts(); }, 4000);
+      pollMisc = setInterval(()=>{ loadTraffic(); if(page.value==='instances') refresh(); if(page.value==='test'||page.value==='settings') loadTestPorts(); }, 4000);
     }
     function stopPolling() {
       if (pollStatus) { clearInterval(pollStatus); pollStatus = null; }
@@ -884,6 +1031,8 @@ createApp({
       page,nav,toasts,dismissToast,modal,modalPick,
       engine,engineLabel,starting,toggleEngine,traffic,settings,persist,setMode,isRoot,onSettingsModeChange,mLabel,toggleSysproxy,
       saveSettings,loadSettings,toggleAllowLan,toggleAutoStart,clearSysproxyNow,restartEngineNow,sysInfo,
+      sbLatest,updProxy,checkingUpd,updatingEngine,updOptions,checkEngineLatest,updateEngine,
+      appLatest,checkingApp,updatingApp,restarting,checkAppLatest,updateApp,doAppRestart,
       authChecked,loginRequired,loginUser,loginPass,loginErr,doLogin,doLogout,getToken,secPass,
       proxies,loadProxies,badgeClass,badgeText,impOpen,impText,importing,doImport,activateProxy,delProxy,
       testingProxies,testProxy,testAllProxies,delayChip,
