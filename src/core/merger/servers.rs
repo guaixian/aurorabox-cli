@@ -21,6 +21,13 @@ pub fn merge_manual_servers(config: &mut Value, servers: &[ProxyServer]) -> anyh
     for server in servers {
         let ob = outbound::build_outbound(server)?;
 
+        // Skip invalid nodes that would make sing-box refuse to start
+        // (e.g. reality without public_key). The rest keep working.
+        if let Err(reason) = validate_outbound(&ob) {
+            log::warn!("Skipping proxy '{}' ({}): {}", server.name, server.proxy_type, reason);
+            continue;
+        }
+
         // Use the tag from build_outbound (e.g., "ss-abc12345", "socks5-def67890")
         let tag = ob
             .get("tag")
@@ -121,4 +128,27 @@ fn find_or_create_exit_tags(outbounds: &mut Vec<Value>) -> (Option<usize>, Optio
     }
 
     (gateway_idx, urltest_idx)
+}
+
+/// Minimal pre-flight validation so one bad node can't prevent the engine
+/// from starting (sing-box validates ALL outbounds at startup).
+pub fn validate_outbound(ob: &Value) -> Result<(), String> {
+    let tls = ob.get("tls");
+    if let Some(reality) = tls.and_then(|t| t.get("reality")) {
+        let enabled = reality.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
+        if enabled {
+            let pk = reality.get("public_key").and_then(|v| v.as_str()).unwrap_or("");
+            if pk.is_empty() {
+                return Err("reality 缺少 public_key".to_string());
+            }
+        }
+    }
+    let otype = ob.get("type").and_then(|v| v.as_str()).unwrap_or("");
+    if otype == "hysteria2" {
+        let pw = ob.get("password").and_then(|v| v.as_str()).unwrap_or("");
+        if pw.is_empty() {
+            return Err("hysteria2 缺少密码".to_string());
+        }
+    }
+    Ok(())
 }

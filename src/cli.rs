@@ -62,6 +62,10 @@ pub enum Commands {
         /// Fork to background after engine is ready
         #[arg(long, short = 'd')]
         daemon: bool,
+
+        /// Do not change the OS system proxy (sidecar only)
+        #[arg(long)]
+        no_system_proxy: bool,
     },
 
     /// Stop the running sing-box process
@@ -134,6 +138,58 @@ pub enum Commands {
         #[arg(long)]
         dir: Option<String>,
     },
+
+    /// Manage multi-instance sing-box proxies
+    ///
+    /// Each instance runs its own sing-box with a unique mixed port
+    /// (HTTP+SOCKS), letting you use several nodes simultaneously.
+    Instances {
+        #[command(subcommand)]
+        action: InstanceAction,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum InstanceAction {
+    /// Add an instance
+    Add {
+        /// Instance name (letters, digits, '-', '_')
+        name: String,
+
+        /// Proxy server/group identifier to use
+        #[arg(short, long)]
+        proxy: Option<String>,
+
+        /// Subscription identifier to use
+        #[arg(short, long)]
+        subscription: Option<String>,
+
+        /// Mode: rule or global
+        #[arg(long, default_value = "rule")]
+        mode: String,
+
+        /// Mixed port (auto-allocated from 10808 if omitted)
+        #[arg(short, long)]
+        port: Option<u16>,
+    },
+
+    /// Remove an instance (stops it first)
+    Remove { name: String },
+
+    /// List instances and their runtime status
+    List,
+
+    /// Start an instance's sing-box
+    Start {
+        name: String,
+
+        /// Run in the background after the instance is ready
+        #[arg(long, short = 'd')]
+        daemon: bool,
+    },
+
+    /// Stop a running instance
+    Stop { name: String },
 }
 
 #[derive(ValueEnum, Clone, Debug, Serialize, Deserialize)]

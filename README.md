@@ -5,9 +5,18 @@ A command-line sing-box proxy manager with optional web UI, extracted from the [
 ## Features
 
 - **Proxy Engine**: Start/stop/reload sing-box with rule-based, global, or TUN mode
-- **Config Generation**: Auto-generate sing-box `config.json` from templates + proxy servers
+- **Config Generation**: Auto-generate sing-box `config.json` from templates + proxy servers (rule-sets served from embedded local `.srs` files — works offline)
 - **Database Management**: Add/remove/list proxy servers, subscriptions, and proxy groups
-- **Web Server**: Optional REST API + embedded web UI (`--web` or `--web-server`)
+- **Share-link Import**: `ss://`, `ss` legacy/base64, `socks5://`, `http://`, `vless://`, `trojan://`, `hysteria2://`/`hy2://` (incl. v2rayN exports without password), `vmess://`, and base64-encoded subscription bodies
+- **System Proxy**: Starting the engine (rule/global) points the OS proxy at the local port automatically — macOS (networksetup) and Linux (GNOME gsettings) — and restores it on stop (`--no-system-proxy` / UI toggle to opt out)
+- **Live Traffic**: Real-time up/down speed from the sing-box clash API
+- **Per-Node Test**: Latency/connectivity test (HTTP 204) for each node via the clash API, in the servers page
+- **Web Server**: Pure-Rust axum + Vue 3 web UI (embedded, works fully offline; no Tauri/Node needed)
+- **Web Login**: Optional username/password protection for the panel (env vars or Settings → 安全)
+- **Embedded Engine**: sing-box is embedded into the binary where available (auto-extracted on first run)
+- **Docker**: Multi-arch image (`linux/amd64`, `linux/arm64`) published to GHCR
+- **Connectivity Test**: Test HTTP and SOCKS5 through any local forwarding port from the web panel
+- **Multi-Instance**: Run several sing-box proxies at once, each with its own HTTP+SOCKS mixed port (web panel at `/multi` or `aurorabox instances ...`)
 - **Single Binary**: No external dependencies except sing-box itself
 
 ## Architecture
@@ -94,6 +103,7 @@ aurorabox stop
 | `generate --mode rule\|global\|tun` | Generate config to stdout |
 | `install [--version x.y.z]` | Download sing-box binary |
 | `web --port 8080` | Start web server |
+| `instances add\|remove\|list\|start\|stop` | Manage multi-instance proxies |
 
 ## Proxy Protocols
 
@@ -122,12 +132,62 @@ When running with `--web-server`, the following REST API is available:
 | POST | `/api/proxies` | Add proxy server |
 | GET | `/api/groups` | List proxy groups |
 | POST | `/api/groups` | Add proxy group |
+| GET | `/api/test/ports` | Local forwarding ports (main engine + instances) |
+| POST | `/api/test/local` | Test HTTP+SOCKS through a local port `{"port":6789}` |
+| GET | `/api/instances` | List multi-instance proxies with runtime status |
+| POST | `/api/instances` | Add instance `{"name":"node-b","proxy":"<id>","port":10809}` |
+| DELETE | `/api/instances?name=x` | Remove instance (stops it first) |
+| POST | `/api/instances/start` | Start instance `{"name":"node-b"}` |
+| POST | `/api/instances/stop` | Stop instance `{"name":"node-b"}` |
 | GET | `/api/health` | Health check |
+| GET | `/multi` | Multi-instance management web panel |
+
+## Multi-Instance Mode
+
+Desktop clients normally allow only one sing-box at a time (everything goes
+through `10808`). AuroraBox CLI can run **several sing-box processes at once**,
+each listening on its own mixed port (HTTP+SOCKS on the same port), so you can
+point different apps at different nodes simultaneously.
+
+### Via the Web Panel
+
+Open the main UI and navigate to <http://127.0.0.1:8080/multi>:
+
+- Create instances (optionally bound to a proxy server / subscription)
+- Start/stop each instance independently
+- Copy the `http://127.0.0.1:<port>` / `socks5://127.0.0.1:<port>` address
+
+### Via the CLI
+
+```bash
+# Import a node (e.g. a v2rayN-exported hysteria2 link)
+aurorabox import 'hy2://password@host:443?sni=host&obfs=salamander&obfs-password=xxx#name'
+
+# Find its identifier
+aurorabox list proxies
+
+# Create + start an instance pinned to that node (port auto-allocated from 10808)
+aurorabox instances add node-b --proxy <identifier>
+aurorabox instances start node-b --daemon
+
+# Use it: http://127.0.0.1:10808 or socks5://127.0.0.1:10808
+
+# The main engine stays on 6789 and is unaffected
+aurorabox start --mode rule --daemon
+aurorabox status      # shows all running instances
+aurorabox instances stop node-b
+```
+
+Ports are auto-allocated from `10808` upward; each instance also gets a unique
+clash API port and cache file. Instance state survives across CLI invocations
+via a pidfile (`~/.config/aurorabox/run/instances.json`), so
+`aurorabox instances stop` works even for daemons started earlier.
 
 ## Configuration
 
 - Config directory: `~/.config/aurorabox/`
 - Database: `~/.config/aurorabox/data.db`
+- Runtime state (pidfile): `~/.config/aurorabox/run/instances.json`
 - sing-box binary: auto-detected from PATH or `~/.local/share/aurorabox/bin/sing-box`
 - Set `SING_BOX_PATH` environment variable to override sing-box location
 

@@ -4,7 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 static EXIT_FLAG: AtomicBool = AtomicBool::new(false);
 
-/// Start monitoring sing-box stdout/stderr in background tasks
+/// Start monitoring sing-box stdout/stderr in background tasks.
+/// Lines are also stored in the web-service log buffer.
 pub fn start_monitor(pid: u32, stdout: Option<ChildStdout>, stderr: Option<ChildStderr>) {
     // Monitor stdout
     if let Some(stdout) = stdout {
@@ -14,6 +15,8 @@ pub fn start_monitor(pid: u32, stdout: Option<ChildStdout>, stderr: Option<Child
                 match line {
                     Ok(line) if !line.is_empty() => {
                         log::info!("[sing-box:{}] {}", pid, line);
+                        #[cfg(feature = "web-server")]
+                        crate::service::logbuf::push_line(&format!("[sing-box] {}", line));
                     }
                     Err(e) => {
                         log::debug!("sing-box stdout closed: {}", e);
@@ -34,6 +37,8 @@ pub fn start_monitor(pid: u32, stdout: Option<ChildStdout>, stderr: Option<Child
                     Ok(line) if !line.is_empty() => {
                         log::warn!("[sing-box:{}:err] {}", pid, line);
                         scan_for_bind_error(&line);
+                        #[cfg(feature = "web-server")]
+                        crate::service::logbuf::push_line(&format!("[sing-box:err] {}", line));
                     }
                     Err(e) => {
                         log::debug!("sing-box stderr closed: {}", e);

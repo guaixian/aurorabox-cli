@@ -1,4 +1,5 @@
 use axum::{
+    middleware,
     Router,
     routing::{delete, get, post},
 };
@@ -20,6 +21,11 @@ pub fn create_router() -> Router {
         // Version / info
         .route("/api/version", get(handlers::get_version))
         .route("/api/paths", get(handlers::get_paths))
+        .route("/api/system", get(handlers::get_system_info))
+        .route("/api/settings", get(handlers::get_settings))
+        .route("/api/settings", post(handlers::save_settings))
+        .route("/api/system/proxy/clear", post(handlers::clear_system_proxy_api))
+        .route("/api/system/proxy/apply", post(handlers::apply_system_proxy_api))
         // Subscriptions
         .route("/api/subscriptions", get(handlers::list_subscriptions))
         .route("/api/subscriptions", post(handlers::add_subscription))
@@ -29,6 +35,8 @@ pub fn create_router() -> Router {
         .route("/api/proxies", get(handlers::list_proxies))
         .route("/api/proxies", post(handlers::add_proxy))
         .route("/api/proxies", delete(handlers::delete_proxy))
+        .route("/api/proxies/import", post(handlers::import_proxies))
+        .route("/api/proxies/activate", post(handlers::activate_proxy))
         .route("/api/proxies/test", post(handlers::test_proxies))
         // Proxy port
         .route("/api/proxy/port-check", get(handlers::port_check))
@@ -37,9 +45,19 @@ pub fn create_router() -> Router {
         .route("/api/groups", get(handlers::list_groups))
         .route("/api/groups", post(handlers::add_group))
         .route("/api/groups", delete(handlers::delete_group))
+        // Multi-instance management
+        .route("/api/instances", get(handlers::list_instances))
+        .route("/api/instances", post(handlers::add_instance))
+        .route("/api/instances", delete(handlers::delete_instance))
+        .route("/api/instances/start", post(handlers::start_instance))
+        .route("/api/instances/stop", post(handlers::stop_instance))
+        .route("/api/engine/restart", post(handlers::post_reload))
         // Logs and traffic
         .route("/api/logs", get(handlers::get_logs))
         .route("/api/traffic", get(handlers::get_traffic))
+        // Local proxy connectivity tests
+        .route("/api/test/ports", get(handlers::list_test_ports))
+        .route("/api/test/local", post(handlers::test_local_proxy))
         // Network
         .route("/api/network/lan-ip", get(handlers::get_lan_ip))
         .route("/api/network/ping", get(handlers::ping_google))
@@ -62,8 +80,13 @@ pub fn create_router() -> Router {
         // Database proxy
         .route("/api/db/execute", post(handlers::db_execute))
         .route("/api/db/select", post(handlers::db_select))
+        .route("/api/login", post(handlers::login))
+        .route("/api/logout", post(handlers::logout))
         // Health check
         .route("/api/health", get(handlers::health_check));
+
+    // Protect all API endpoints with optional bearer-token auth.
+    let api = api.layer(middleware::from_fn(super::auth::middleware));
 
     // Merge API routes and serve static files as fallback
     Router::new()

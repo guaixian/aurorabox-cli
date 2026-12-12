@@ -8,10 +8,46 @@ fn main() {
     let out_dir = std::env::var("OUT_DIR").unwrap();
     let dest = PathBuf::from(&out_dir).join("sing-box");
 
-    // Only download if the binary doesn't exist or is empty (previous failure)
-    if dest.exists() && dest.metadata().map(|m| m.len() > 1024).unwrap_or(false) {
-        println!("cargo:warning=sing-box already downloaded for {target}");
+    let have_binary = dest.exists() && dest.metadata().map(|m| m.len() > 1024).unwrap_or(false);
+    if have_binary {
+        println!("cargo:warning=sing-box already present for {target}");
+        embed_rule_sets(&out_dir);
+        println!("cargo:rerun-if-changed=build.rs");
+        println!("cargo:rerun-if-changed=download-srs");
+        println!("cargo:rerun-if-env-changed=SING_BOX_VERSION");
+        println!("cargo:rerun-if-env-changed=SING_BOX_BINARY");
         return;
+    }
+
+    // 1) Prefer a locally provided binary for offline builds:
+    //    SING_BOX_BINARY=/path/to/sing-box  or  ./sing-box(.exe) in the project root.
+    let local_candidate = std::env::var("SING_BOX_BINARY")
+        .ok()
+        .map(PathBuf::from)
+        .filter(|p| p.exists())
+        .or_else(|| {
+            ["sing-box", "sing-box.exe"]
+                .iter()
+                .map(PathBuf::from)
+                .find(|p| p.exists())
+        });
+    if let Some(src) = local_candidate {
+        match std::fs::copy(&src, &dest) {
+            Ok(_) => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let mut perms = std::fs::metadata(&dest).unwrap().permissions();
+                    perms.set_mode(0o755);
+                    std::fs::set_permissions(&dest, perms).ok();
+                }
+                println!("cargo:warning=Embedded local sing-box binary from {}", src.display());
+                println!("cargo:rerun-if-changed={}", src.display());
+                embed_rule_sets(&out_dir);
+                return;
+            }
+            Err(e) => println!("cargo:warning=Failed to copy local sing-box: {e}"),
+        }
     }
 
     let (platform, ext) = match_target(&target);
@@ -41,14 +77,24 @@ fn main() {
         }
     }
 
-    // Embed local rule-set files (.srs)
+    embed_rule_sets(&out_dir);
+
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=download-srs");
+    println!("cargo:rerun-if-env-changed=SING_BOX_VERSION");
+    println!("cargo:rerun-if-env-changed=SING_BOX_BINARY");
+}
+
+fn embed_rule_sets(out_dir: &str) {
     let srs_dir = PathBuf::from("download-srs");
-    let rule_sets_data_path = PathBuf::from(&out_dir).join("rule_sets_data.rs");
+    let rule_sets_data_path = PathBuf::from(out_dir).join("rule_sets_data.rs");
     let mut rs_code = String::from("fn get_embedded_rule_sets() -> Vec<(&'static str, &'static [u8])> {\n");
     rs_code.push_str("    vec![\n");
 
     if srs_dir.exists() {
-        for entry in std::fs::read_dir(&srs_dir).unwrap_or_else(|_| std::fs::read_dir(".").unwrap()) {
+        for entry in std::fs::read_dir(&srs_dir)
+            .unwrap_or_else(|_| std::fs::read_dir(".").unwrap())
+        {
             if let Ok(entry) = entry {
                 let path = entry.path();
                 if path.extension().map_or(false, |e| e == "srs") {
@@ -56,11 +102,10 @@ fn main() {
                     let tag = name.trim_end_matches(".srs").to_string();
                     let data = std::fs::read(&path).unwrap_or_default();
                     if data.len() > 50 {
-                        // Copy to OUT_DIR for include_bytes!
-                        let dest = PathBuf::from(&out_dir).join(&name);
+                        let dest = PathBuf::from(out_dir).join(&name);
                         std::fs::write(&dest, &data).ok();
                         rs_code.push_str(&format!(
-                            "        (\"{}\", include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{}\"))),\n",
+                            "        (\"{}\", include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{}\")),),\n",
                             tag, name
                         ));
                         println!("cargo:warning=Embedded rule-set: {} ({:.1} KB)", name, data.len() as f64 / 1024.0);
@@ -74,10 +119,6 @@ fn main() {
 
     rs_code.push_str("    ]\n}\n");
     std::fs::write(&rule_sets_data_path, &rs_code).ok();
-
-    println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=download-srs");
-    println!("cargo:rerun-if-env-changed=SING_BOX_VERSION");
 }
 
 fn match_target(target: &str) -> (&str, &str) {
@@ -104,7 +145,19 @@ fn match_target(target: &str) -> (&str, &str) {
 }
 
 fn download_and_extract(url: &str, ext: &str, dest: &PathBuf) -> Result<(), String> {
-    let resp = ureq::get(url)
+    // Honor proxy env vars so builds work behind a local proxy.
+    let proxy_url = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy"]
+        .iter()
+        .find_map(|k| std::env::var(k).ok().filter(|v| !v.trim().is_empty()));
+    let agent = match proxy_url {
+        Some(p) => {
+            let proxy = ureq::Proxy::new(&p).map_err(|e| format!("bad proxy '{p}': {e}"))?;
+            ureq::AgentBuilder::new().proxy(proxy).build()
+        }
+        None => ureq::AgentBuilder::new().build(),
+    };
+    let resp = agent
+        .get(url)
         .call()
         .map_err(|e| format!("HTTP error: {e}"))?;
 

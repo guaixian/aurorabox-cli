@@ -1,0 +1,10 @@
+target
+.git
+.github
+.gitea
+sing-box
+sing-box.exe
+*.tar.gz
+*.zip
+**/*.log
+.DS_Store

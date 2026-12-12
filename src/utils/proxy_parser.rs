@@ -8,6 +8,9 @@
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 
+#[cfg(test)]
+use base64::Engine as _;
+
 /// Parsed proxy server from a share link
 #[derive(Debug, Clone)]
 pub struct ParsedProxy {
@@ -296,7 +299,9 @@ fn parse_decoded_ss_payload(decoded: &str, fragment: &str) -> Option<ParsedProxy
 
 pub fn parse_socks5_link(link: &str) -> Option<ParsedProxy> {
     let trimmed = link.trim();
-    let raw = trimmed.strip_prefix("socks5://")?;
+    let raw = trimmed
+        .strip_prefix("socks5://")
+        .or_else(|| trimmed.strip_prefix("socks://"))?;
     parse_simple_proxy_link(raw, "socks5")
 }
 
@@ -355,22 +360,22 @@ pub fn parse_vless_link(link: &str) -> Option<ParsedProxy> {
     let trimmed = link.trim();
     let rest = trimmed.strip_prefix("vless://")?;
     let at_idx = rest.rfind('@')?;
-    let uuid = &rest[..at_idx];
+    let uuid = decode_uri_component(&rest[..at_idx]);
     if uuid.trim().is_empty() {
         return None;
     }
-    parse_vless_style_host(&rest[at_idx + 1..], uuid, "vless")
+    parse_vless_style_host(&rest[at_idx + 1..], &uuid, "vless")
 }
 
 pub fn parse_trojan_link(link: &str) -> Option<ParsedProxy> {
     let trimmed = link.trim();
     let rest = trimmed.strip_prefix("trojan://")?;
     let at_idx = rest.rfind('@')?;
-    let password = &rest[..at_idx];
+    let password = decode_uri_component(&rest[..at_idx]);
     if password.trim().is_empty() {
         return None;
     }
-    parse_vless_style_host(&rest[at_idx + 1..], password, "trojan")
+    parse_vless_style_host(&rest[at_idx + 1..], &password, "trojan")
 }
 
 pub fn parse_hysteria2_link(link: &str) -> Option<ParsedProxy> {
@@ -384,26 +389,75 @@ pub fn parse_hysteria2_link(link: &str) -> Option<ParsedProxy> {
         return None;
     };
 
-    let at_idx = rest.rfind('@')?;
-
-    let userpass = &rest[..at_idx];
-    let (username, password) = if let Some(colon_idx) = userpass.find(':') {
-        (
-            decode_uri_component(&userpass[..colon_idx]),
-            userpass[colon_idx + 1..].to_string(),
-        )
+    let (addr_part, name) = split_fragment(rest);
+    let (addr, query_str) = if let Some(q_idx) = addr_part.find('?') {
+        (&addr_part[..q_idx], &addr_part[q_idx + 1..])
     } else {
-        (String::new(), userpass.to_string())
+        (addr_part, "")
     };
 
-    if password.trim().is_empty() {
-        return None;
+    // v2rayN may export hy2 links WITHOUT "@password" (auth via obfs only),
+    // so the whole prefix is just host:port. Handle both forms.
+    let (username, password, host_part) = match addr.rfind('@') {
+        Some(at_idx) => {
+            let userpass = &addr[..at_idx];
+            let host = &addr[at_idx + 1..];
+            let (u, p) = if let Some(colon_idx) = userpass.find(':') {
+                (
+                    decode_uri_component(&userpass[..colon_idx]),
+                    decode_uri_component(&userpass[colon_idx + 1..]),
+                )
+            } else {
+                (String::new(), decode_uri_component(userpass))
+            };
+            (u, p, host)
+        }
+        None => (String::new(), String::new(), addr),
+    };
+
+    let (server, port) = parse_host_port(host_part)?;
+
+    // Parse query params
+    let mut opts = serde_json::Map::new();
+    if !query_str.is_empty() {
+        for pair in query_str.split('&') {
+            if let Some(eq) = pair.find('=') {
+                let k = urlencoding::decode(&pair[..eq])
+                    .map(|c| c.into_owned())
+                    .unwrap_or_else(|_| pair[..eq].to_string());
+                let v = urlencoding::decode(&pair[eq + 1..])
+                    .map(|c| c.into_owned())
+                    .unwrap_or_else(|_| pair[eq + 1..].to_string());
+                opts.insert(k, serde_json::Value::String(v));
+            }
+        }
     }
 
-    let mut result = parse_vless_style_host(&rest[at_idx + 1..], &password, "hysteria2")?;
-    result.username = username;
-    result.password = password;
-    Some(result)
+    let vless_opts = if opts.is_empty() {
+        String::new()
+    } else {
+        serde_json::to_string(&opts).unwrap_or_default()
+    };
+
+    let name = if name.is_empty() {
+        format!("{}:{}", server, port)
+    } else {
+        decode_uri_component(&name)
+    };
+
+    Some(ParsedProxy {
+        name,
+        server,
+        port,
+        password,
+        method: String::new(),
+        plugin: String::new(),
+        plugin_opts: String::new(),
+        proxy_type: "hysteria2".to_string(),
+        username,
+        vless_uuid: String::new(),
+        vless_opts,
+    })
 }
 
 fn parse_vless_style_host(
@@ -421,14 +475,18 @@ fn parse_vless_style_host(
 
     let (server, port) = parse_host_port(addr)?;
 
-    // Parse query params
+    // Parse query params (keys and values are percent-decoded)
     let mut opts = serde_json::Map::new();
     if !query_str.is_empty() {
         for pair in query_str.split('&') {
             if let Some(eq) = pair.find('=') {
-                let k = &pair[..eq];
-                let v = &pair[eq + 1..];
-                opts.insert(k.to_string(), serde_json::Value::String(v.to_string()));
+                let k = urlencoding::decode(&pair[..eq])
+                    .map(|c| c.into_owned())
+                    .unwrap_or_else(|_| pair[..eq].to_string());
+                let v = urlencoding::decode(&pair[eq + 1..])
+                    .map(|c| c.into_owned())
+                    .unwrap_or_else(|_| pair[eq + 1..].to_string());
+                opts.insert(k, serde_json::Value::String(v));
             }
         }
     }
@@ -477,13 +535,15 @@ pub fn parse_proxy_link(link: &str) -> Option<ParsedProxy> {
     let trimmed = link.trim();
     if trimmed.starts_with("hysteria2://") || trimmed.starts_with("hy2://") {
         parse_hysteria2_link(trimmed)
+    } else if trimmed.starts_with("vmess://") {
+        parse_vmess_link(trimmed)
     } else if trimmed.starts_with("trojan://") {
         parse_trojan_link(trimmed)
     } else if trimmed.starts_with("vless://") {
         parse_vless_link(trimmed)
     } else if trimmed.starts_with("ss://") {
         parse_ss_link(trimmed)
-    } else if trimmed.starts_with("socks5://") {
+    } else if trimmed.starts_with("socks5://") || trimmed.starts_with("socks://") {
         parse_socks5_link(trimmed)
     } else if trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
         parse_http_link(trimmed)
@@ -492,22 +552,115 @@ pub fn parse_proxy_link(link: &str) -> Option<ParsedProxy> {
     }
 }
 
+/// Parse a vmess:// link (v2rayN base64-JSON format) into a VLESS-style entry.
+/// Stored as proxy_type "vmess" so the outbound builder can emit a sing-box
+/// vmess outbound.
+pub fn parse_vmess_link(link: &str) -> Option<ParsedProxy> {
+    let trimmed = link.trim();
+    let raw = trimmed.strip_prefix("vmess://")?;
+    let decoded = try_base64_decode(raw)?;
+    let obj: serde_json::Value = serde_json::from_str(&decoded).ok()?;
+
+    let server = obj.get("add").and_then(|v| v.as_str())?.to_string();
+    let port = obj
+        .get("port")
+        .and_then(|v| {
+            v.as_u64()
+                .or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok()))
+        })? as u16;
+    if port == 0 {
+        return None;
+    }
+    let uuid = obj.get("id").and_then(|v| v.as_str())?.to_string();
+    if uuid.trim().is_empty() {
+        return None;
+    }
+
+    let mut opts = serde_json::Map::new();
+    let insert = |map: &mut serde_json::Map<String, serde_json::Value>, k: &str, v: serde_json::Value| {
+        if !v.is_null() && v != serde_json::Value::String(String::new()) {
+            map.insert(k.to_string(), v);
+        }
+    };
+    insert(&mut opts, "security", obj.get("scy").or_else(|| obj.get("security")).cloned().unwrap_or(serde_json::Value::String("auto".into())));
+    insert(&mut opts, "type", obj.get("net").cloned().unwrap_or(serde_json::Value::String("tcp".into())));
+    insert(&mut opts, "path", obj.get("path").cloned().unwrap_or(serde_json::Value::Null));
+    insert(&mut opts, "host", obj.get("host").cloned().unwrap_or(serde_json::Value::Null));
+    insert(&mut opts, "sni", obj.get("sni").cloned().unwrap_or(serde_json::Value::Null));
+    insert(&mut opts, "alpn", obj.get("alpn").cloned().unwrap_or(serde_json::Value::Null));
+    insert(&mut opts, "flow", obj.get("flow").cloned().unwrap_or(serde_json::Value::Null));
+    let tls = obj.get("tls").and_then(|v| v.as_str()).unwrap_or("");
+    if !tls.is_empty() && tls != "none" {
+        opts.insert("security".to_string(), serde_json::Value::String("tls".to_string()));
+    }
+
+    let name = obj
+        .get("ps")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| format!("{}:{}", server, port));
+
+    Some(ParsedProxy {
+        name,
+        server,
+        port,
+        password: String::new(),
+        method: obj
+            .get("scy")
+            .or_else(|| obj.get("security"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("auto")
+            .to_string(),
+        plugin: String::new(),
+        plugin_opts: String::new(),
+        proxy_type: "vmess".to_string(),
+        username: String::new(),
+        vless_uuid: uuid,
+        vless_opts: serde_json::to_string(&opts).unwrap_or_default(),
+    })
+}
+
 /// Parse a block of text into ParsedProxy array.
 /// Auto-detects protocol per line. Deduplicates by server:port.
+/// Also handles base64-encoded subscription bodies (a single base64 blob
+/// containing one share link per line after decoding).
 pub fn parse_share_links(text: &str) -> Vec<ParsedProxy> {
     let mut results: Vec<ParsedProxy> = Vec::new();
 
+    let push = |parsed: ParsedProxy, results: &mut Vec<ParsedProxy>| {
+        let is_dup = results
+            .iter()
+            .any(|r| r.server == parsed.server && r.port == parsed.port);
+        if !is_dup {
+            results.push(parsed);
+        }
+    };
+
+    let mut parsed_any = false;
     for line in text.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
         if let Some(parsed) = parse_proxy_link(trimmed) {
-            let is_dup = results
-                .iter()
-                .any(|r| r.server == parsed.server && r.port == parsed.port);
-            if !is_dup {
-                results.push(parsed);
+            push(parsed, &mut results);
+            parsed_any = true;
+        }
+    }
+
+    // Not a single valid link: try decoding the whole input as base64
+    // (common for subscription URLs that return a base64 node list).
+    if !parsed_any {
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        if let Some(decoded) = try_base64_decode(&compact) {
+            for line in decoded.lines() {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if let Some(parsed) = parse_proxy_link(trimmed) {
+                    push(parsed, &mut results);
+                }
             }
         }
     }
@@ -583,6 +736,76 @@ mod tests {
         assert_eq!(parsed.proxy_type, "hysteria2");
         assert_eq!(parsed.server, "node.com");
         assert_eq!(parsed.port, 443);
+    }
+
+    #[test]
+    fn test_parse_hysteria2_no_password_v2rayn() {
+        // v2rayN exports hy2 links without @password when auth is obfs-only
+        let link = "hy2://1.2.3.4:8443?sni=example.com&obfs=salamander&obfs-password=abc123&insecure=1#HY2-NoPass";
+        let parsed = parse_proxy_link(link).expect("Should parse");
+        assert_eq!(parsed.proxy_type, "hysteria2");
+        assert_eq!(parsed.server, "1.2.3.4");
+        assert_eq!(parsed.port, 8443);
+        assert_eq!(parsed.password, "");
+        let opts = parse_opts_map(&parsed.vless_opts);
+        assert_eq!(opts.get("obfs-password").map(|s| s.as_str()), Some("abc123"));
+        assert_eq!(opts.get("sni").map(|s| s.as_str()), Some("example.com"));
+    }
+
+    #[test]
+    fn test_parse_hysteria2_percent_encoded_password() {
+        let link = "hy2://p%40ss%3Aword@node.com:443?sni=e.com#HY2";
+        let parsed = parse_proxy_link(link).expect("Should parse");
+        assert_eq!(parsed.password, "p@ss:word");
+    }
+
+    #[test]
+    fn test_parse_vmess() {
+        let json = serde_json::json!({
+            "v": "2", "ps": "VM Node", "add": "vm.example.com", "port": "443",
+            "id": "3f4d5e6a-7b8c-9d0e-1f2a-3b4c5d6e7f80",
+            "scy": "auto", "net": "ws", "path": "/ws", "host": "vm.example.com",
+            "tls": "tls", "sni": "sni.example.com"
+        })
+        .to_string();
+        let link = format!("vmess://{}", base64::engine::general_purpose::STANDARD.encode(json));
+        let parsed = parse_proxy_link(&link).expect("Should parse");
+        assert_eq!(parsed.proxy_type, "vmess");
+        assert_eq!(parsed.server, "vm.example.com");
+        assert_eq!(parsed.port, 443);
+        assert_eq!(parsed.vless_uuid, "3f4d5e6a-7b8c-9d0e-1f2a-3b4c5d6e7f80");
+        assert_eq!(parsed.name, "VM Node");
+        let opts = parse_opts_map(&parsed.vless_opts);
+        assert_eq!(opts.get("type").map(|s| s.as_str()), Some("ws"));
+        assert_eq!(opts.get("security").map(|s| s.as_str()), Some("tls"));
+    }
+
+    #[test]
+    fn test_parse_base64_subscription_body() {
+        let body = "hysteria2://pass@h1.com:443?sni=x.com#H1\nvless://uuid-xyz@h2.com:443?security=reality#H2";
+        let encoded = base64::engine::general_purpose::STANDARD.encode(body);
+        let results = parse_share_links(&encoded);
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].proxy_type, "hysteria2");
+        assert_eq!(results[1].proxy_type, "vless");
+    }
+
+    fn parse_opts_map(raw: &str) -> std::collections::HashMap<String, String> {
+        serde_json::from_str::<serde_json::Value>(raw)
+            .ok()
+            .and_then(|v| v.as_object().cloned())
+            .map(|obj| {
+                obj.into_iter()
+                    .map(|(k, v)| {
+                        let s = match v {
+                            serde_json::Value::String(s) => s,
+                            other => other.to_string(),
+                        };
+                        (k, s)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     #[test]

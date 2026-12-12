@@ -1,3 +1,4 @@
+pub mod instances;
 pub mod merger;
 pub mod outbound;
 pub mod template;
@@ -17,6 +18,18 @@ pub fn generate_config(
     mode: &str,
     tun: bool,
     subscription_id: Option<&str>,
+) -> anyhow::Result<Value> {
+    generate_config_full(mode, tun, subscription_id, 6789, 9191, false)
+}
+
+/// Full variant: explicit mixed port + clash API port (multi-instance safe).
+pub fn generate_config_full(
+    mode: &str,
+    tun: bool,
+    subscription_id: Option<&str>,
+    mixed_port: u16,
+    api_port: u16,
+    allow_lan: bool,
 ) -> anyhow::Result<Value> {
     let config_type = template::ConfigType::from_mode(mode, tun);
     let mut config = config_type.load_template()?;
@@ -65,13 +78,29 @@ pub fn generate_config(
 
     // Apply standard patches (same order as desktop version)
     merger::helper::patch_rule_set_cdn(&mut config);
-    merger::helper::configure_mixed_inbound(&mut config, 6789, false, false);
+    merger::helper::configure_mixed_inbound(&mut config, mixed_port, allow_lan, false);
     merger::helper::update_dhcp_settings(&mut config, false, "system");
+    // Update experimental config: clash API port + per-instance cache file
+    let cache_id = if mixed_port == 6789 {
+        "aurorabox-cli".to_string()
+    } else {
+        format!("aurorabox-{}", mixed_port)
+    };
     merger::helper::update_experimental_config(
         &mut config,
-        "aurorabox-cli",
-        &format!("{}/cache.db", config_dir()),
+        &format!("aurorabox-cli-{}", api_port),
+        &format!("{}/cache-{}.db", config_dir(), cache_id),
     );
+    if let Some(exp) = config.get_mut("experimental") {
+        if let Some(clash) = exp.get_mut("clash_api") {
+            if let Some(obj) = clash.as_object_mut() {
+                obj.insert(
+                    "external_controller".to_string(),
+                    Value::String(format!("127.0.0.1:{}", api_port)),
+                );
+            }
+        }
+    }
 
     if tun {
         merger::helper::configure_tun_inbound(&mut config, "gvisor", "utun233", false);
@@ -163,13 +192,48 @@ pub fn generate_and_write_config(
     subscription_id: Option<&str>,
     config_dir_override: Option<&str>,
 ) -> anyhow::Result<String> {
+    generate_and_write_config_to(
+        mode,
+        tun,
+        subscription_id,
+        config_dir_override,
+        6789,
+    )
+}
+
+/// Generate config with a custom mixed port and write it to
+/// `<dir>/config-<port>.json` (multi-instance safe).
+pub fn generate_and_write_config_to(
+    mode: &str,
+    tun: bool,
+    subscription_id: Option<&str>,
+    config_dir_override: Option<&str>,
+    mixed_port: u16,
+) -> anyhow::Result<String> {
+    generate_and_write_config_full(mode, tun, subscription_id, config_dir_override, mixed_port, 9191, false)
+}
+
+/// Full variant: custom mixed port + clash API port.
+pub fn generate_and_write_config_full(
+    mode: &str,
+    tun: bool,
+    subscription_id: Option<&str>,
+    config_dir_override: Option<&str>,
+    mixed_port: u16,
+    api_port: u16,
+    allow_lan: bool,
+) -> anyhow::Result<String> {
     let dir = config_dir_override
         .map(|s| s.to_string())
         .unwrap_or_else(config_dir);
     std::fs::create_dir_all(&dir)?;
 
-    let config = generate_config(mode, tun, subscription_id)?;
-    let config_path = format!("{}/config.json", dir);
+    let config = generate_config_full(mode, tun, subscription_id, mixed_port, api_port, allow_lan)?;
+    let config_path = if mixed_port == 6789 {
+        format!("{}/config.json", dir)
+    } else {
+        format!("{}/config-{}.json", dir, mixed_port)
+    };
     let json = serde_json::to_string_pretty(&config)?;
     std::fs::write(&config_path, json)?;
 

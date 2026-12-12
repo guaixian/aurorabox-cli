@@ -15,3 +15,6 @@ Thumbs.db
 .env
 .env.local
 aurorabox
+
+# Optional embedded sing-box binary for offline builds
+/sing-box

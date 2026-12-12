@@ -120,6 +120,7 @@ pub fn get_singbox_version() -> anyhow::Result<String> {
 }
 
 /// Download sing-box from GitHub releases (fallback when not embedded at build time).
+/// Respects standard proxy env vars (http_proxy/https_proxy/all_proxy) via curl.
 pub fn download_singbox(version: &str, target_dir: &str) -> anyhow::Result<()> {
     // Already embedded — just extract from binary
     if EMBEDDED_SING_BOX.len() > 1024 {
@@ -148,29 +149,36 @@ pub fn download_singbox(version: &str, target_dir: &str) -> anyhow::Result<()> {
     )))]
     let platform = "linux-amd64";
 
-    let url = format!(
-        "https://github.com/SagerNet/sing-box/releases/download/v{version}/sing-box-{version}-{platform}.tar.gz"
-    );
+    let url_template = std::env::var("SING_BOX_DOWNLOAD_URL_TEMPLATE")
+        .unwrap_or_else(|_| "https://github.com/SagerNet/sing-box/releases/download/v{version}/sing-box-{version}-{platform}.tar.gz".to_string());
+    let url = url_template
+        .replace("{version}", version)
+        .replace("{platform}", platform);
 
     std::fs::create_dir_all(target_dir)?;
-    log::info!("Downloading sing-box v{version}...");
+    log::info!("Downloading sing-box v{version} from {url}");
 
     let status = std::process::Command::new("sh")
         .arg("-c")
         .arg(format!(
-            "curl -fL '{}' -o /tmp/sing-box.tar.gz && \
-             tar xzf /tmp/sing-box.tar.gz -C '{}' && \
-             mv '{}/'*/sing-box '{}/sing-box' 2>/dev/null; \
-             chmod +x '{}/sing-box' 2>/dev/null; \
+            "curl -fL --connect-timeout 20 '{url}' -o /tmp/sing-box.tar.gz && \
+             tar xzf /tmp/sing-box.tar.gz -C '{target_dir}' && \
+             mv '{target_dir}/'*/sing-box '{target_dir}/sing-box' 2>/dev/null; \
+             chmod +x '{target_dir}/sing-box' 2>/dev/null; \
              rm -f /tmp/sing-box.tar.gz; \
-             rm -rf '{}/'sing-box-*",
-            url, target_dir, target_dir, target_dir, target_dir, target_dir
+             rm -rf '{target_dir}/'sing-box-*",
+            url = url, target_dir = target_dir
         ))
         .status()
         .map_err(|e| anyhow::anyhow!("curl|tar failed: {e}"))?;
 
     if !status.success() {
-        anyhow::bail!("Failed to download/extract sing-box");
+        anyhow::bail!(
+            "Failed to download sing-box v{version}. \
+             Set https_proxy (e.g. a local proxy on 10808) or place the binary manually at \
+             {}/sing-box",
+            cached_singbox_path().parent().map(|p| p.display().to_string()).unwrap_or_default()
+        );
     }
 
     let dest = std::path::Path::new(target_dir).join("sing-box");

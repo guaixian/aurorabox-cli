@@ -1,6 +1,6 @@
 [package]
 name = "aurorabox-cli"
-version = "2.0.1"
+version = "2.1.0"
 edition = "2021"
 description = "AuroraBox CLI - sing-box proxy manager with optional web UI"
 
@@ -38,7 +38,7 @@ log = "0.4"
 env_logger = "0.11"
 
 # HTTP client (for subscription fetching)
-reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-features = false }
+reqwest = { version = "0.12", features = ["json", "rustls-tls", "socks"], default-features = false }
 
 # URL parsing
 url = "2"
@@ -51,15 +51,11 @@ sha2 = "0.10"
 # UUID generation
 uuid = { version = "1", features = ["v4"] }
 
-# Random
-rand = "0.8"
-
 # Date/time
 chrono = { version = "0.4", features = ["clock", "serde"] }
 
 # Error handling
 anyhow = "1"
-thiserror = "2"
 
 # Lazy static (for global ProcessManager)
 lazy_static = "1"

@@ -24,9 +24,11 @@ jobs:
           - target: x86_64-unknown-linux-musl
             runner: ubuntu-latest
             artifact: aurorabox-linux-amd64
+            sb: linux-amd64
           - target: aarch64-unknown-linux-musl
             runner: ubuntu-24.04-arm
             artifact: aurorabox-linux-arm64
+            sb: linux-arm64
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -40,6 +42,18 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y musl-tools
+
+      - name: Embed sing-box into build
+        env:
+          SB: ${{ matrix.sb }}
+          SBV: "1.13.13"
+        run: |
+          curl -fsSL --retry 5 --retry-delay 2 -o /tmp/sb.tar.gz \
+            "https://github.com/SagerNet/sing-box/releases/download/v${SBV}/sing-box-${SBV}-${SB}.tar.gz"
+          tar xzf /tmp/sb.tar.gz -C /tmp
+          cp "/tmp/sing-box-${SBV}-${SB}/sing-box" ./sing-box
+          chmod +x ./sing-box
+          ./sing-box version | head -1
 
       - name: Build
         run: |
@@ -73,9 +87,11 @@ jobs:
           - target: x86_64-apple-darwin
             runner: macos-latest
             artifact: aurorabox-macos-amd64
+            sb: darwin-amd64
           - target: aarch64-apple-darwin
             runner: macos-latest
             artifact: aurorabox-macos-arm64
+            sb: darwin-arm64
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -84,6 +100,18 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+
+      - name: Embed sing-box into build
+        env:
+          SB: ${{ matrix.sb }}
+          SBV: "1.13.13"
+        run: |
+          curl -fsSL --retry 5 --retry-delay 2 -o /tmp/sb.tar.gz \
+            "https://github.com/SagerNet/sing-box/releases/download/v${SBV}/sing-box-${SBV}-${SB}.tar.gz"
+          tar xzf /tmp/sb.tar.gz -C /tmp
+          cp "/tmp/sing-box-${SBV}-${SB}/sing-box" ./sing-box
+          chmod +x ./sing-box
+          ./sing-box version | head -1
 
       - name: Build
         run: |
@@ -113,6 +141,7 @@ jobs:
           - target: x86_64-pc-windows-msvc
             runner: windows-latest
             artifact: aurorabox-windows-amd64
+            sb: windows-amd64
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -121,6 +150,17 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+
+      - name: Embed sing-box into build
+        shell: pwsh
+        env:
+          SB: ${{ matrix.sb }}
+          SBV: "1.13.13"
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/SagerNet/sing-box/releases/download/v$env:SBV/sing-box-$env:SBV-$env:SB.zip" -OutFile sb.zip
+          Expand-Archive sb.zip -DestinationPath sbx -Force
+          Copy-Item "sbx/sing-box-$env:SBV-$env:SB/sing-box.exe" ./sing-box.exe
+          .\sing-box.exe version | Select-Object -First 1
 
       - name: Build
         run: |
@@ -192,8 +232,24 @@ jobs:
             # Windows - Extract aurorabox.exe and add to PATH
             ```
 
-            Requires [sing-box](https://github.com/SagerNet/sing-box) installed separately.
-            Run `aurorabox install` to auto-download sing-box.
+            **sing-box is embedded in every binary** — no separate install needed.
+            The engine is extracted automatically on first run.
+
+            ### Docker
+
+            ```bash
+            docker run -d --name aurorabox -p 8080:8080 \
+              -e AURORABOX_WEB_PASSWORD=your-password \
+              -v aurorabox-data:/root/.config/aurorabox \
+              ghcr.io/guaixian/aurorabox-cli:latest
+            ```
+
+            Multi-arch image: `linux/amd64`, `linux/arm64`.
+
+            ### Web Login
+
+            Set `AURORABOX_WEB_USER` / `AURORABOX_WEB_PASSWORD` (env) or configure
+            username/password in the web panel's Settings → 安全 section.
 
             ### Quick Start
             ```bash
@@ -210,3 +266,44 @@ jobs:
             artifacts/**/*.zip.sha256
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # ── Docker multi-arch image (GHCR) ──────────────────────────────
+  docker:
+    needs: [release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=latest
+            type=ref,event=tag
+
+      - name: Build and push (linux/amd64, linux/arm64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}

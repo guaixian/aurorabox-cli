@@ -1,7 +1,9 @@
 pub mod manager;
 pub mod monitor;
+pub mod pidfile;
 pub mod process;
 pub mod readiness;
+pub mod system_proxy;
 
 use crate::cli::ProxyModeArg;
 

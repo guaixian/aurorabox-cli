@@ -1,15 +1,872 @@
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>AuroraBox</title>
-    <script type="module" crossorigin src="/assets/index-b1fLrkd2.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-sktEWYvM.css">
-  </head>
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AuroraBox</title>
+<link rel="stylesheet" href="/assets/aurorabox.css">
+<script src="/vendor/vue.global.prod.js" defer></script>
+<style>
+[v-cloak]{display:none}
+.vm-ovl{position:fixed;inset:0;background:rgba(0,0,0,.32);z-index:2000;display:flex;align-items:center;justify-content:center;animation:vf .16s ease}
+@keyframes vf{from{opacity:0}}
+.vm-box{background:var(--bg-card);border:.5px solid var(--border);border-radius:14px;width:calc(100vw - 48px);max-width:400px;padding:20px;box-shadow:0 20px 60px rgba(0,0,0,.35);animation:vp .18s cubic-bezier(.2,.9,.3,1.1)}
+@keyframes vp{from{opacity:0;transform:scale(.95) translateY(10px)}}
+.vm-box h3{font-size:14px;font-weight:600;margin-bottom:6px;color:var(--text)}
+.vm-box p{font-size:12.5px;line-height:1.7;color:var(--text2);white-space:pre-wrap;word-break:break-word}
+.vm-acts{display:flex;gap:8px;justify-content:flex-end;margin-top:18px}
+.vt-wrap{position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:3000;display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none}
+.vt-item{background:var(--bg-card);border:.5px solid var(--border-s);color:var(--text);padding:8px 16px;border-radius:var(--r);font-size:12px;font-weight:500;box-shadow:0 8px 28px rgba(0,0,0,.3);animation:vt .2s ease;max-width:76vw}
+@keyframes vt{from{opacity:0;transform:translateY(-8px)}}
+.vspin{display:inline-block;width:12px;height:12px;border:2px solid var(--text3);border-top-color:transparent;border-radius:50%;animation:vsp .7s linear infinite;vertical-align:-1px}
+@keyframes vsp{to{transform:rotate(360deg)}}
+.vin{border-radius:var(--r-sm);border:.5px solid var(--border);background:var(--bg-card);width:100%;color:var(--text);padding:6px 9px;font-family:inherit;font-size:12px;box-sizing:border-box;outline:none}
+.vin:focus{border-color:var(--blue)}
+.vta{resize:vertical;min-height:96px;font-family:var(--font-mono);font-size:11.5px;line-height:1.6}
+.vlog{background:var(--bg-window);border:.5px solid var(--border);border-radius:var(--r-sm);padding:12px;font-family:var(--font-mono);font-size:11px;line-height:1.7;color:var(--text2);max-height:320px;overflow-y:auto;white-space:pre-wrap;word-break:break-all}
+.vgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:12px}
+.vchip{display:inline-flex;align-items:center;gap:5px;font-size:10px;font-weight:600;padding:2px 8px;border-radius:99px;flex-shrink:0}
+.vchip.on{background:#30b1581f;color:var(--green)}
+.vchip.off{background:var(--bg-fill);color:var(--text2)}
+.vchip.ok{background:#30b1581f;color:var(--green)}
+.vchip.err{background:#ff3b301f;color:var(--red)}
+.vchip.idle{background:var(--bg-fill);color:var(--text2)}
+.vchip.warn{background:#ff9a031f;color:var(--orange)}
+</style>
+</head>
+<body>
+<div id="app" v-cloak>
+  <div class="aurorabox-desktop-shell">
+    <aside class="aurorabox-sidebar">
+      <div class="aurorabox-sidebar-top" style="flex:1">
+        <div class="sidebar-section-label">Main</div>
+        <button v-for="n in nav" :key="n.id" class="aurorabox-sidebar-item" :data-active="page===n.id" @click="page=n.id">
+          <span style="font-size:15px;width:22px;text-align:center;flex-shrink:0">{{n.icon}}</span>
+          <span class="aurorabox-sidebar-label">{{n.label}}</span>
+        </button>
+        <div class="sidebar-spacer"></div>
+      </div>
+      <div class="aurorabox-sidebar-bottom">
+        <div style="color:var(--text3);font-size:10px;line-height:1.7;padding:6px 10px">
+          引擎 <b :style="{color: engine.kind==='running'?'var(--green)':engine.kind==='failed'?'var(--red)':'var(--text2)'}">{{engineLabel}}</b><br>
+          sing-box {{sbShort}}
+        </div>
+      </div>
+    </aside>
 
-  <body>
-    <div id="root"></div>
-  </body>
+    <div class="aurorabox-desktop-content">
+      <div class="page-body" style="height:auto;min-height:100%">
+
+        <!-- ═══ HOME（原版：power-section / mode-bar / compact-stats / grouped-list）═══ -->
+        <template v-if="page==='home'">
+          <div class="power-section">
+            <div class="power-btn" :class="{on: engine.kind==='running'}" :style="starting?{opacity:.6,pointerEvents:'none'}:{}" @click="toggleEngine">
+              <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor" aria-hidden="true">
+                <path d="M12 3a1 1 0 0 1 1 1v8a1 1 0 1 1-2 0V4a1 1 0 0 1 1-1zM7.05 5.64a1 1 0 0 1 .27 1.38 7 7 0 1 0 9.36 0 1 1 0 1 1 1.64-1.14 9 9 0 1 1-12.64 0 1 1 0 0 1 1.37-.24z"/>
+              </svg>
+            </div>
+            <div class="power-label">{{engineLabel}}</div>
+            <div class="power-sub" v-if="engine.reason" style="color:var(--red)">{{engine.reason}}</div>
+            <div class="power-sub" v-else>127.0.0.1:{{settings.port}} · http/socks · {{ settings.sysproxy ? '系统代理' : '仅本地' }}</div>
+          </div>
+
+          <div style="text-align:center">
+            <div class="mode-bar">
+              <button class="mode-btn" :class="{on: settings.mode==='rule'}" @click="setMode('rule')">Rules</button>
+              <button class="mode-btn" :class="{on: settings.mode==='global'}" @click="setMode('global')">Global</button>
+              <button class="mode-btn tun" :class="{on: settings.mode==='tun'}" @click="setMode('tun')">TUN</button>
+            </div>
+            <div class="power-sub" v-if="settings.mode==='tun' && !isRoot" style="color:var(--orange)">
+              TUN 需要 root 权限 —— 请用 sudo 运行 aurorabox
+            </div>
+          </div>
+
+          <div class="compact-stats">
+            <div class="compact-stat"><div class="compact-stat-val">{{fmtBps(traffic.down)}}</div><div class="compact-stat-label">Down</div></div>
+            <div class="compact-stat"><div class="compact-stat-val">{{fmtBps(traffic.up)}}</div><div class="compact-stat-label">Up</div></div>
+            <div class="compact-stat"><div class="compact-stat-val">{{proxies.length}}</div><div class="compact-stat-label">Nodes</div></div>
+            <div class="compact-stat"><div class="compact-stat-val">{{runningInstances}}/{{instances.length}}</div><div class="compact-stat-label">实例</div></div>
+          </div>
+
+          <div class="page-section">
+            <div class="section-title">All Nodes
+              <span style="flex:1"></span>
+              <button class="btn sm" @click="page='servers'">管理</button>
+            </div>
+            <div class="grouped-list">
+              <div class="list-row" :class="{selected: p.is_active}" v-for="p in proxies" :key="p.id" @click="activateProxy(p)">
+                <span class="list-radio" :class="{on: p.is_active}"></span>
+                <span class="badge" :class="badgeClass(p.proxy_type)">{{badgeText(p.proxy_type)}}</span>
+                <span class="list-name">{{p.name}}</span>
+                <span class="list-addr">{{p.server_address}}:{{p.server_port}}</span>
+                <span v-if="delayChip(p)" class="vchip" :class="delayChip(p).cls" style="margin-left:auto">{{delayChip(p).txt}}</span>
+              </div>
+              <div class="empty-state" v-if="!proxies.length">暂无节点 —— 到「服务器」页导入</div>
+            </div>
+          </div>
+
+          <div class="page-section">
+            <div class="section-title">多实例
+              <span style="flex:1"></span>
+              <button class="btn sm" @click="page='instances'">管理</button>
+            </div>
+            <div class="grouped-list">
+              <div class="list-row" v-for="i in instances" :key="i.name" style="cursor:default">
+                <span class="group-dot" :class="{on: i.running}"></span>
+                <span class="list-name">{{i.name}}</span>
+                <span class="list-addr">127.0.0.1:{{i.mixed_port}}</span>
+                <span class="group-type-tag">{{i.mode}}</span>
+                <button v-if="!i.running" class="btn xs" style="margin-left:auto" @click.stop="actInstance(i,'start')">启动</button>
+                <button v-else class="btn xs danger" style="margin-left:auto" @click.stop="actInstance(i,'stop')">停止</button>
+              </div>
+              <div class="empty-state" v-if="!instances.length">暂无实例 —— 到「多实例」页创建</div>
+            </div>
+          </div>
+
+          <div class="page-section">
+            <div class="section-title">Log</div>
+            <div class="vlog">{{logsTail||'（暂无日志）'}}</div>
+          </div>
+        </template>
+
+        <!-- ═══ SERVERS（原版：toolbar + data-table）═══ -->
+        <template v-if="page==='servers'">
+          <div class="toolbar">
+            <button class="btn primary" @click="impOpen=!impOpen">＋ 导入</button>
+            <button class="btn" @click="loadProxies">⟳</button>
+            <button class="btn" :disabled="testingProxies" @click="testAllProxies"><span v-if="testingProxies" class="vspin"></span> ⚡ 全部测速</button>
+            <span style="flex:1"></span>
+            <span class="text-muted" style="font-size:11px">{{proxies.length}} 个节点</span>
+          </div>
+
+          <div class="grouped-list" v-if="impOpen" style="margin-bottom:14px;margin-top:0">
+            <div style="padding:14px">
+              <div class="aurorabox-form-label" style="margin-bottom:5px">粘贴分享链接（每行一个，或 base64 订阅原文）— 服务端解析</div>
+              <textarea class="vin vta" v-model="impText" placeholder="hysteria2://password@host:443?sni=host&obfs=salamander&obfs-password=xxx#节点名&#10;vmess://eyJ2IjoiMiIs..."></textarea>
+              <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
+                <button class="btn" @click="impOpen=false;impText=''">取消</button>
+                <button class="btn primary" :disabled="!impText.trim()||importing" @click="doImport"><span v-if="importing" class="vspin"></span> 导入</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="grouped-list" style="overflow-x:auto">
+            <table class="data-table" v-if="proxies.length" style="width:100%">
+              <thead><tr>
+                <th style="width:34px"></th><th>名称</th><th>协议</th><th>服务器</th><th>延迟</th><th style="text-align:right">操作</th>
+              </tr></thead>
+              <tbody>
+                <tr v-for="p in proxies" :key="p.id">
+                  <td><span class="list-radio" :class="{on: p.is_active}"></span></td>
+                  <td class="list-name" style="max-width:200px">{{p.name}}</td>
+                  <td><span class="badge" :class="badgeClass(p.proxy_type)">{{badgeText(p.proxy_type)}}</span></td>
+                  <td><span class="list-addr">{{p.server_address}}:{{p.server_port}}</span></td>
+                  <td style="white-space:nowrap">
+                    <span v-if="delayChip(p)" class="vchip" :class="delayChip(p).cls">{{delayChip(p).txt}}</span>
+                    <span v-else class="text-muted" style="font-size:10px">未测速</span>
+                  </td>
+                  <td style="text-align:right;white-space:nowrap">
+                    <button class="btn xs" :disabled="p._busy" @click="testProxy(p)">测速</button>
+                    <button class="btn xs" style="margin-left:4px" :disabled="p.is_active" @click="activateProxy(p)">{{p.is_active?'使用中':'设为当前'}}</button>
+                    <button class="btn xs danger" style="margin-left:4px" @click="delProxy(p)">删除</button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <div class="empty-state" v-else>暂无节点 —— 点击「＋ 导入」粘贴分享链接</div>
+          </div>
+        </template>
+
+        <!-- ═══ INSTANCES ═══ -->
+        <template v-if="page==='instances'">
+          <div class="toolbar">
+            <button class="btn primary" @click="instOpen=!instOpen">＋ 新建实例</button>
+            <button class="btn" @click="refresh">⟳</button>
+            <span style="flex:1"></span>
+            <span class="text-muted" style="font-size:11px">{{runningInstances}}/{{instances.length}} 运行中</span>
+          </div>
+
+          <div class="grouped-list" v-if="instOpen" style="margin-bottom:14px;margin-top:0">
+            <div style="padding:14px">
+              <div class="vgrid">
+                <div><label class="aurorabox-form-label">名称（字母/数字/-/_）</label><input class="vin" v-model="instForm.name" placeholder="例如 node-b"></div>
+                <div><label class="aurorabox-form-label">绑定节点（可选）</label>
+                  <select class="vin" v-model="instForm.proxy">
+                    <option value="">— 使用当前激活节点 —</option>
+                    <option v-for="p in proxies" :key="p.identifier" :value="p.identifier">{{p.name}}（{{badgeText(p.proxy_type)}}）</option>
+                  </select>
+                </div>
+                <div><label class="aurorabox-form-label">模式</label>
+                  <select class="vin" v-model="instForm.mode"><option value="rule">rule（分流）</option><option value="global">global（全局）</option></select>
+                </div>
+                <div><label class="aurorabox-form-label">端口（留空自动）</label><input class="vin" type="number" min="1024" max="65535" v-model.number="instForm.port" placeholder="10808"></div>
+              </div>
+              <div style="display:flex;gap:8px;justify-content:flex-end">
+                <button class="btn" @click="instOpen=false">取消</button>
+                <button class="btn primary" @click="createInstance">创建</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="grouped-list">
+            <div class="list-row" v-for="i in instances" :key="i.name" style="cursor:default">
+              <span class="group-dot" :class="{on: i.running}"></span>
+              <span class="list-name">{{i.name}}</span>
+              <span class="list-addr">127.0.0.1:{{i.mixed_port}}</span>
+              <span class="group-type-tag">{{i.mode}}</span>
+              <span class="vchip" :class="i.running?'on':'off'">{{i.running?'● 运行中':'○ 已停止'}}</span>
+              <span style="flex:1"></span>
+              <button v-if="!i.running" class="btn xs" :disabled="i._busy" @click.stop="actInstance(i,'start')"><span v-if="i._busy" class="vspin"></span> 启动</button>
+              <button v-else class="btn xs" :disabled="i._busy" @click.stop="actInstance(i,'stop')"><span v-if="i._busy" class="vspin"></span> 停止</button>
+              <button class="btn xs" @click="copyAddr(i)">复制地址</button>
+              <button class="btn xs danger" @click="delInstance(i)">删除</button>
+            </div>
+            <div class="empty-state" v-if="!instances.length">
+              暂无实例 —— 每个实例是独立 sing-box 进程、独立端口<br>
+              <span class="text-muted" style="font-size:11px">例如：浏览器走 10808，另一个程序走 10809</span>
+            </div>
+          </div>
+        </template>
+
+        <!-- ═══ TEST（本地端口连通性）═══ -->
+        <template v-if="page==='test'">
+          <div class="toolbar">
+            <button class="btn primary" :disabled="testingAll" @click="runAll"><span v-if="testingAll" class="vspin"></span> 全部测试</button>
+            <button class="btn" @click="loadTestPorts">⟳ 刷新端口</button>
+            <span style="flex:1"></span>
+            <input class="vin" style="width:min(300px,40vw)" v-model="targetUrl" placeholder="测试目标 URL" title="测试目标">
+          </div>
+
+          <div class="page-section">
+            <div class="section-title">本地转发端口</div>
+            <div class="grouped-list">
+              <div class="list-row" v-for="p in testPorts" :key="p.kind+'-'+p.port" style="cursor:default;flex-wrap:wrap">
+                <span class="group-dot" :class="{on: p.running}"></span>
+                <span class="list-name">{{p.name}}</span>
+                <span class="list-addr">127.0.0.1:{{p.port}}</span>
+                <span v-if="!p.running" class="vchip idle">未运行</span>
+                <span style="flex:1"></span>
+                <span class="vchip" :class="chipClass(p._http)">HTTP {{chipText(p._http)}}</span>
+                <button class="btn xs" :disabled="p._busy" @click="runTest(p,'http')">测 HTTP</button>
+                <span class="vchip" :class="chipClass(p._socks)">SOCKS {{chipText(p._socks)}}</span>
+                <button class="btn xs" :disabled="p._busy" @click="runTest(p,'socks')">测 SOCKS</button>
+              </div>
+              <div class="empty-state" v-if="!testPorts.length">暂无可用端口 —— 先启动主引擎或创建实例</div>
+            </div>
+          </div>
+
+          <div class="page-section">
+            <div class="section-title">自定义端口</div>
+            <div class="grouped-list">
+              <div class="list-row" style="cursor:default;flex-wrap:wrap">
+                <span class="list-name" style="max-width:120px">端口</span>
+                <input class="vin" style="width:120px" type="number" min="1" max="65535" v-model.number="customPort" placeholder="10808">
+                <span style="flex:1"></span>
+                <span class="vchip" :class="chipClass(customResult && customResult.http)">HTTP {{chipText(customResult && customResult.http)}}</span>
+                <span class="vchip" :class="chipClass(customResult && customResult.socks)">SOCKS {{chipText(customResult && customResult.socks)}}</span>
+                <button class="btn xs primary" :disabled="customBusy||!customPort" @click="runCustom"><span v-if="customBusy" class="vspin"></span> 测试</button>
+              </div>
+            </div>
+            <div class="text-muted" style="font-size:11px;margin-top:8px;padding:0 4px">
+              HTTP 走 http://127.0.0.1:端口，SOCKS5 走 socks5h://127.0.0.1:端口（DNS 也走代理）；默认验证 gstatic 204，8 秒超时。
+            </div>
+          </div>
+        </template>
+
+        <!-- ═══ LOGS ═══ -->
+        <template v-if="page==='logs'">
+          <div class="toolbar">
+            <button class="btn" @click="loadLogs">⟳ 立即刷新</button>
+            <button class="btn" @click="autoLogs=!autoLogs">{{autoLogs?'⏸ 暂停':'▶ 自动'}}</button>
+            <span style="flex:1"></span>
+            <button class="btn" @click="downloadLogs">⤓ 下载</button>
+          </div>
+          <div class="vlog" style="max-height:calc(100vh - 150px)">{{logsText||'（暂无日志 —— 引擎未运行）'}}</div>
+        </template>
+
+        <!-- ═══ SETTINGS ═══ -->
+        <template v-if="page==='settings'">
+          <div class="settings-group">
+            <div class="settings-group-title">常规</div>
+            <div class="aurorabox-plain-card" style="padding:4px 14px">
+              <div class="list-row" style="cursor:default;gap:16px;flex-wrap:wrap">
+                <div class="grow" style="min-width:160px">
+                  <div style="font-size:13px">代理模式</div>
+                  <div class="text-muted" style="font-size:11px">rule 分流 / global 全局 / tun 虚拟网卡（需 root）</div>
+                </div>
+                <select class="vin" style="width:180px" v-model="settings.mode" @change="onSettingsModeChange">
+                  <option value="rule">rule（分流）</option>
+                  <option value="global">global（全局）</option>
+                  <option value="tun">tun（需要 root）</option>
+                </select>
+              </div>
+              <div class="list-row" style="cursor:default;gap:16px;flex-wrap:wrap">
+                <div class="grow" style="min-width:160px">
+                  <div style="font-size:13px">混合端口</div>
+                  <div class="text-muted" style="font-size:11px">HTTP 与 SOCKS 共用端口（默认 6789）</div>
+                </div>
+                <input class="vin" style="width:120px" type="number" min="1024" max="65535" v-model.number="settings.port" @change="saveSettings">
+              </div>
+              <div class="list-row" style="cursor:default">
+                <div class="grow">
+                  <div style="font-size:13px">允许局域网连接</div>
+                  <div class="text-muted" style="font-size:11px">监听 0.0.0.0，让同一局域网的设备使用此代理</div>
+                </div>
+                <div class="toggle" :class="{on:settings.allow_lan}" @click="toggleAllowLan"></div>
+              </div>
+              <div class="list-row" style="cursor:default">
+                <div class="grow">
+                  <div style="font-size:13px">自动设置系统代理</div>
+                  <div class="text-muted" style="font-size:11px">启动时指向本地端口，停止时自动恢复（macOS / GNOME）</div>
+                </div>
+                <div class="toggle" :class="{on:settings.sysproxy}" @click="toggleSysproxy"></div>
+              </div>
+              <div class="list-row" style="cursor:default;gap:16px;flex-wrap:wrap">
+                <div class="grow" style="min-width:160px">
+                  <div style="font-size:13px">延迟测试地址</div>
+                  <div class="text-muted" style="font-size:11px">节点测速与端口连通性测试使用</div>
+                </div>
+                <input class="vin" style="width:260px" v-model="settings.test_url" @change="saveSettings" placeholder="https://www.gstatic.com/generate_204">
+              </div>
+              <div v-if="!isRoot" class="list-row" style="cursor:default;color:var(--orange)">
+                <div class="grow" style="font-size:12px">当前非 root 运行：TUN 模式不可用（请 sudo 启动）</div>
+              </div>
+            </div>
+          </div>
+          <div class="settings-group">
+            <div class="settings-group-title">引擎</div>
+            <div class="aurorabox-plain-card" style="padding:4px 14px">
+              <div class="list-row" style="cursor:default">
+                <div class="grow">
+                  <div style="font-size:13px">启动网页时自动启动引擎</div>
+                  <div class="text-muted" style="font-size:11px">打开面板即按上方模式/端口拉起 sing-box</div>
+                </div>
+                <div class="toggle" :class="{on:settings.auto_start}" @click="toggleAutoStart"></div>
+              </div>
+              <div class="list-row" style="cursor:default">
+                <div class="grow">
+                  <div style="font-size:13px">立即清除系统代理</div>
+                  <div class="text-muted" style="font-size:11px">恢复系统直连（不影响 sing-box 运行）</div>
+                </div>
+                <button class="btn sm" @click="clearSysproxyNow">清除</button>
+              </div>
+              <div class="list-row" style="cursor:default">
+                <div class="grow">
+                  <div style="font-size:13px">重启引擎</div>
+                  <div class="text-muted" style="font-size:11px">应用最新配置（节点变更后）</div>
+                </div>
+                <button class="btn sm" :disabled="starting" @click="restartEngineNow"><span v-if="starting" class="vspin"></span> 重启</button>
+              </div>
+            </div>
+          </div>
+          <div class="settings-group">
+            <div class="settings-group-title">安全</div>
+            <div class="aurorabox-plain-card" style="padding:4px 14px">
+              <div class="list-row" style="cursor:default">
+                <div class="grow">
+                  <div style="font-size:13px">Web 登录保护</div>
+                  <div class="text-muted" style="font-size:11px">开启后访问面板需用户名+密码（立即生效）</div>
+                </div>
+                <div class="toggle" :class="{on:settings.web_auth}" @click="settings.web_auth=!settings.web_auth; saveSettings()"></div>
+              </div>
+              <div class="list-row" style="cursor:default;gap:16px;flex-wrap:wrap">
+                <div class="grow" style="min-width:120px"><div style="font-size:13px">用户名</div></div>
+                <input class="vin" style="width:180px" v-model="settings.web_user" @change="saveSettings" autocomplete="off">
+              </div>
+              <div class="list-row" style="cursor:default;gap:16px;flex-wrap:wrap">
+                <div class="grow" style="min-width:120px">
+                  <div style="font-size:13px">密码</div>
+                  <div class="text-muted" style="font-size:11px">{{ settings.web_password_set ? '已设置（留空则不修改）' : '尚未设置密码' }}</div>
+                </div>
+                <input class="vin" style="width:180px" type="password" v-model="secPass" placeholder="留空则不修改" @change="saveSettings" autocomplete="new-password">
+              </div>
+              <div v-if="getToken()" class="list-row" style="cursor:default">
+                <div class="grow text-muted" style="font-size:12px">当前已登录</div>
+                <button class="btn sm danger" @click="doLogout">退出登录</button>
+              </div>
+            </div>
+          </div>
+          <div class="settings-group">
+            <div class="settings-group-title">关于</div>
+            <div class="aurorabox-plain-card" style="padding:4px 14px">
+              <div class="list-row" style="cursor:default"><span class="text-muted" style="flex:1">CLI 版本</span><span class="list-addr">{{cliVersion}}</span></div>
+              <div class="list-row" style="cursor:default"><span class="text-muted" style="flex:1">sing-box</span><span class="list-addr">{{sbShort||'未安装（aurorabox install）'}}</span></div>
+              <div class="list-row" style="cursor:default"><span class="text-muted" style="flex:1">平台 / 权限</span><span class="list-addr">{{sysInfo.platform}}/{{sysInfo.arch}} · {{ isRoot ? 'root' : '普通用户' }}</span></div>
+              <div class="list-row" style="cursor:default">
+                <span class="text-muted" style="flex:1">配置目录</span>
+                <span class="list-addr" style="max-width:60%;overflow:hidden;text-overflow:ellipsis">{{paths.config_dir}}</span>
+                <button class="btn xs" style="margin-left:6px" @click="copyText(paths.config_dir,'已复制配置目录')">复制</button>
+              </div>
+              <div class="list-row" style="cursor:default">
+                <span class="text-muted" style="flex:1">数据库</span>
+                <span class="list-addr" style="max-width:60%;overflow:hidden;text-overflow:ellipsis">{{paths.config_dir}}/data.db</span>
+                <button class="btn xs" style="margin-left:6px" @click="copyText(paths.config_dir+'/data.db','已复制数据库路径')">复制</button>
+              </div>
+            </div>
+          </div>
+        </template>
+
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗（替代 alert/confirm） -->
+  <div class="vm-ovl" v-if="modal" @mousedown.self="modalPick(false)">
+    <div class="vm-box" role="dialog">
+      <h3>{{modal.title}}</h3><p>{{modal.msg}}</p>
+      <div class="vm-acts">
+        <button v-for="(b,bi) in modal.buttons" :key="bi" class="btn" :class="{'primary':bi===0}" @click="modalPick(b.value)">{{b.label}}</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="vm-ovl" v-if="loginRequired">
+    <div class="vm-box" style="max-width:360px">
+      <h3>需要登录</h3>
+      <p style="margin-bottom:14px">AuroraBox 管理面板已启用账号保护</p>
+      <div style="margin-bottom:10px">
+        <input class="vin" v-model="loginUser" placeholder="用户名" @keyup.enter="doLogin" autocomplete="username">
+      </div>
+      <div style="margin-bottom:10px">
+        <input class="vin" type="password" v-model="loginPass" placeholder="密码" @keyup.enter="doLogin" autocomplete="current-password">
+      </div>
+      <div v-if="loginErr" style="color:var(--red);font-size:12px;margin-bottom:8px">{{ loginErr }}</div>
+      <div class="vm-acts">
+        <button class="btn primary" @click="doLogin">登录</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="vt-wrap">
+    <div v-for="t in toasts" :key="t.id" class="vt-item" @click="dismissToast(t)">{{t.msg}}</div>
+  </div>
+</div>
+
+<script>
+window.addEventListener('DOMContentLoaded', () => {
+const { createApp, reactive, ref, computed, onMounted } = Vue;
+
+createApp({
+  setup() {
+    const page = ref('home');
+    const nav = [
+      { id:'home',      icon:'◎', label:'概览' },
+      { id:'servers',   icon:'⊞', label:'服务器' },
+      { id:'instances', icon:'⧉', label:'多实例' },
+      { id:'test',      icon:'⇄', label:'连通性' },
+      { id:'logs',      icon:'≡', label:'日志' },
+      { id:'settings',  icon:'⚙', label:'设置' },
+    ];
+
+    const getToken = () => localStorage.getItem('ab_token') || '';
+    const api = async (path, opts) => {
+      opts = opts || {};
+      const headers = Object.assign({}, opts.headers || {});
+      const tk = getToken();
+      if (tk) headers['Authorization'] = 'Bearer ' + tk;
+      opts.headers = headers;
+      const r = await fetch(path, opts);
+      if (r.status === 401) {
+        localStorage.removeItem('ab_token');
+        window.dispatchEvent(new Event('aurora-unauthorized'));
+        throw new Error('UNAUTHORIZED');
+      }
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+      return data;
+    };
+    const post = (p, b) => api(p, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(b||{}) });
+
+    const toasts = reactive([]);
+    let tid = 0;
+    const toast = (msg, ms=2600) => { const t={id:++tid,msg}; toasts.push(t); setTimeout(()=>{const i=toasts.indexOf(t); if(i>=0)toasts.splice(i,1);}, ms); };
+    const dismissToast = t => { const i=toasts.indexOf(t); if(i>=0)toasts.splice(i,1); };
+
+    const modal = ref(null);
+    let modalRes = null;
+    function ask(title, msg, okLabel='确定', cancelLabel='取消') {
+      return new Promise(res => {
+        modal.value = { title, msg, buttons: [{label:okLabel,value:true},...(cancelLabel?[{label:cancelLabel,value:false}]:[])] };
+        modalRes = res;
+      });
+    }
+    function modalPick(v) { modal.value=null; if(modalRes){modalRes(v);modalRes=null;} }
+    window.addEventListener('keydown', e => {
+      if (!modal.value) return;
+      if (e.key==='Enter') modalPick(true);
+      if (e.key==='Escape' && modal.value.buttons.length>1) modalPick(false);
+    });
+
+    const engine = reactive({ kind:'idle', reason:null, since:null, pid:null });
+    const starting = ref(false);
+    const engineLabel = computed(() => ({running:'运行中',starting:'启动中',stopping:'停止中',failed:'启动失败',idle:'已停止'}[engine.kind]||engine.kind));
+    async function loadStatus() {
+      try { const d = await api('/api/status'); Object.assign(engine,{kind:d.kind||'idle',reason:d.reason||null,since:d.since||null,pid:d.pid||null}); } catch(e){}
+    }
+    const traffic = reactive({up:0,down:0});
+    async function loadTraffic() { try{const d=await api('/api/traffic'); traffic.up=d.up||0; traffic.down=d.down||0;}catch(e){} }
+
+    const settings = reactive({
+      mode: 'rule', port: 6789, sysproxy: true, allow_lan: false, auto_start: false,
+      test_url: 'https://www.gstatic.com/generate_204',
+      web_auth: false, web_user: 'admin', web_password_set: false,
+    });
+    const secPass = ref('');
+    const persist = () => { saveSettings(); };
+    async function saveSettings() {
+      try {
+        await post('/api/settings', {
+          auto_start: settings.auto_start,
+          mode: settings.mode,
+          port: settings.port,
+          allow_lan: settings.allow_lan,
+          system_proxy: settings.sysproxy,
+          test_url: settings.test_url,
+          web_auth: settings.web_auth,
+          web_user: settings.web_user,
+          web_password: secPass.value || null,
+        });
+        secPass.value = '';
+        settings.web_password_set = settings.web_password_set || settings.web_auth;
+      } catch(e) { /* non-fatal */ }
+    }
+    async function loadSettings() {
+      try {
+        const d = await api('/api/settings');
+        settings.mode = d.mode || 'rule';
+        settings.port = d.port || 6789;
+        settings.sysproxy = d.system_proxy !== false;
+        settings.allow_lan = !!d.allow_lan;
+        settings.auto_start = !!d.auto_start;
+        settings.test_url = d.test_url || settings.test_url;
+        settings.web_auth = !!d.web_auth;
+        settings.web_user = d.web_user || 'admin';
+        settings.web_password_set = !!d.web_password_set;
+        if (targetUrl) targetUrl.value = settings.test_url;
+      } catch(e) {}
+    }
+    function toggleSysproxy() { settings.sysproxy = !settings.sysproxy; saveSettings(); }
+    function toggleAllowLan() { settings.allow_lan = !settings.allow_lan; saveSettings(); }
+    function toggleAutoStart() { settings.auto_start = !settings.auto_start; saveSettings(); }
+    async function clearSysproxyNow() {
+      try { await post('/api/system/proxy/clear'); toast('系统代理已清除'); }
+      catch(e) { ask('清除失败', e.message, '知道了', null); }
+    }
+    async function restartEngineNow() {
+      if (starting.value) return;
+      starting.value = true;
+      try { await post('/api/engine/restart'); toast('引擎已重启'); await loadStatus(); }
+      catch(e) { ask('重启失败', e.message, '知道了', null); }
+      finally { starting.value = false; }
+    }
+
+    const loginRequired = ref(false);
+    const loginUser = ref(localStorage.getItem('ab_user') || 'admin');
+    const loginPass = ref('');
+    const loginErr = ref('');
+    window.addEventListener('aurora-unauthorized', () => {
+      if (!loginRequired.value) { loginRequired.value = true; loginErr.value = ''; }
+    });
+    async function doLogin() {
+      loginErr.value = '';
+      try {
+        const r = await fetch('/api/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: loginUser.value, password: loginPass.value }),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) { loginErr.value = (d.error === 'INVALID_CREDENTIALS') ? '用户名或密码错误' : (d.error || ('HTTP ' + r.status)); return; }
+        localStorage.setItem('ab_token', d.token || '');
+        localStorage.setItem('ab_user', loginUser.value);
+        loginRequired.value = false;
+        loginPass.value = '';
+        toast('登录成功');
+        loadStatus(); loadInfo(); loadProxies(); refresh(); loadLogs(); loadTestPorts(); loadSystem(); loadSettings();
+      } catch(e) { loginErr.value = e.message; }
+    }
+    async function doLogout() {
+      try { await post('/api/logout'); } catch(e) {}
+      localStorage.removeItem('ab_token');
+      loginRequired.value = true;
+    }
+
+    const isRoot = ref(true);
+    const sysInfo = reactive({ platform:'', arch:'' });
+    async function loadSystem() {
+      try {
+        const d = await api('/api/system');
+        isRoot.value = !!d.is_root;
+        sysInfo.platform = d.platform || '';
+        sysInfo.arch = d.arch || '';
+      } catch(e) {}
+    }
+    const mLabel = m => ({rule:'Rules 分流',global:'Global 全局',tun:'TUN 虚拟网卡'}[m] || m);
+
+    function handleStartError(e) {
+      const m = String(e.message||'');
+      if (m.includes('TUN_REQUIRES_ROOT')) {
+        ask('TUN 需要 root 权限',
+          'TUN 模式需要 root 权限才能创建虚拟网卡。\n请用 sudo 重新启动服务：\n\nsudo ./aurorabox web',
+          '知道了', null);
+        return;
+      }
+      const pm = m.match(/PORT_OCCUPIED_CANNOT_START:(\d+)/);
+      if (pm) {
+        ask('端口被占用', '端口 '+pm[1]+' 已被其他进程占用。\n可到「设置」更换端口，或先停掉占用进程。','知道了',null);
+        return;
+      }
+      ask('操作失败', m, '知道了', null);
+    }
+
+    function tunRootWarn() {
+      if (settings.mode === 'tun' && !isRoot.value) {
+        ask('TUN 需要 root 权限',
+          '当前服务不是以 root 运行，无法创建 TUN 虚拟网卡。\n请用 sudo 启动：sudo ./aurorabox web',
+          '知道了', null);
+        return true;
+      }
+      return false;
+    }
+
+    async function setMode(m) {
+      if (settings.mode === m) return;
+      const prev = settings.mode;
+      settings.mode = m;
+      persist();
+      if (m === 'tun' && tunRootWarn()) { settings.mode = prev; persist(); return; }
+      if (engine.kind === 'running') {
+        const ok = await ask('切换代理模式', '已切换为 ' + mLabel(m) + '，需要重启引擎才能生效。\n现在重启？');
+        if (!ok) return;
+        starting.value = true;
+        try {
+          await post('/api/stop');
+          await loadStatus();
+          await post('/api/start', { mode:m, port:settings.port, system_proxy:settings.sysproxy });
+          await loadStatus();
+          toast('已切换为 ' + mLabel(m));
+        } catch (e) { handleStartError(e); }
+        finally { starting.value = false; }
+      }
+    }
+    function onSettingsModeChange() {
+      saveSettings();
+      if (settings.mode === 'tun' && tunRootWarn()) { settings.mode = 'rule'; persist(); }
+    }
+
+    async function toggleEngine() {
+      if (starting.value) return;
+      const running = engine.kind==='running';
+      if (!running && tunRootWarn()) return;
+      if (!await ask(running?'停止引擎':'启动引擎', running?'确定停止主引擎（端口 '+settings.port+'）？多实例不受影响。':'以 '+mLabel(settings.mode)+' 模式启动主引擎？')) return;
+      starting.value = true;
+      try {
+        if (running) { await post('/api/stop'); toast('引擎已停止'); }
+        else { await post('/api/start',{mode: settings.mode, port:settings.port, system_proxy:settings.sysproxy}); toast('引擎已启动 · 127.0.0.1:'+settings.port+(settings.sysproxy?' · 已设置系统代理':' · 仅本地端口')); }
+        await loadStatus();
+      } catch (e) {
+        handleStartError(e);
+      } finally { starting.value=false; }
+    }
+
+    const proxies = ref([]);
+    async function loadProxies() { try{ proxies.value=(await api('/api/proxies'))||[]; }catch(e){} }
+    const badgeClass = t => ({hysteria2:'badge-hy2',hy2:'badge-hy2',vless:'badge-vl',trojan:'badge-tj',socks5:'badge-s5',http:'badge-ht',ss:'badge-ss'})[t]||'badge-ht';
+    const badgeText = t => ({hysteria2:'HY2',vless:'VL',trojan:'TJ',socks5:'S5',http:'HTTP',ss:'SS',vmess:'VM'})[t]||(t||'').toUpperCase();
+
+    const testingProxies = ref(false);
+    function delayChip(p) {
+      if (p._busy) return { cls:'idle', txt:'测速中' };
+      if (p._err) return { cls:'err', txt:'✗ '+p._err };
+      if (p._delay != null) return { cls: p._delay<=800 ? 'ok' : (p._delay<=2000 ? 'warn' : 'err'), txt: p._delay+'ms' };
+      return null;
+    }
+    function engineNotRunning(e) {
+      return String(e && e.message || '').includes('ENGINE_NOT_RUNNING');
+    }
+    async function testProxy(p) {
+      if (p._busy) return;
+      p._busy = true; p._err = null; p._delay = null;
+      try {
+        const d = await post('/api/proxies/test', { identifiers:[p.identifier], url:'https://www.gstatic.com/generate_204', timeout_ms:5000 });
+        const r = (d.results||[])[0];
+        if (r && r.ok) p._delay = r.delay_ms; else p._err = r ? (r.error||'失败') : '失败';
+      } catch(e) {
+        if (engineNotRunning(e)) ask('提示','测速需要主引擎在运行。\n请到「概览」页先启动引擎。','知道了',null);
+        else p._err = e.message;
+      } finally { p._busy = false; }
+    }
+    async function testAllProxies() {
+      if (!proxies.value.length) return toast('没有节点可测');
+      testingProxies.value = true;
+      try {
+        const d = await post('/api/proxies/test', { url:'https://www.gstatic.com/generate_204', timeout_ms:5000 });
+        const map = new Map((d.results||[]).map(r => [r.identifier, r]));
+        for (const p of proxies.value) {
+          const r = map.get(p.identifier);
+          if (r && r.ok) { p._delay = r.delay_ms; p._err = null; }
+          else { p._delay = null; p._err = r ? (r.error||'失败') : '失败'; }
+        }
+        const ok = (d.results||[]).filter(r=>r.ok).length;
+        toast(`测速完成：${ok}/${proxies.value.length} 可用`);
+      } catch(e) {
+        if (engineNotRunning(e)) ask('提示','测速需要主引擎在运行。\n请到「概览」页先启动引擎。','知道了',null);
+        else ask('测速失败', e.message, '知道了', null);
+      } finally { testingProxies.value = false; }
+    }
+    const impOpen = ref(false), impText = ref(''), importing = ref(false);
+    async function doImport() {
+      importing.value=true;
+      try {
+        const d = await post('/api/proxies/import',{text:impText.value});
+        toast('导入成功：'+d.imported+' 个节点'+(d.failed?('（'+d.failed+' 失败）'):''));
+        impText.value=''; impOpen.value=false; loadProxies();
+      } catch(e){ ask('导入失败', e.message, '知道了', null); }
+      finally{ importing.value=false; }
+    }
+    async function activateProxy(p) {
+      if (p.is_active) return;
+      try { await post('/api/proxies/activate',{identifier:p.identifier}); toast('已切换到 '+p.name); loadProxies(); }
+      catch(e){ ask('切换失败', e.message, '知道了', null); }
+    }
+    async function delProxy(p) {
+      if (!await ask('删除节点','确定删除「'+p.name+'」？不可恢复。')) return;
+      try { await api('/api/proxies?id='+p.id,{method:'DELETE'}); toast('已删除 '+p.name); loadProxies(); }
+      catch(e){ ask('删除失败', e.message, '知道了', null); }
+    }
+
+    const instances = ref([]);
+    const instOpen = ref(false);
+    const instForm = reactive({name:'',proxy:'',mode:'rule',port:null});
+    const runningInstances = computed(()=>instances.value.filter(i=>i.running).length);
+    async function refresh(){ try{ instances.value=(await api('/api/instances')).instances||[]; }catch(e){} }
+    async function createInstance() {
+      try {
+        const d = await post('/api/instances',{name:instForm.name,proxy:instForm.proxy||null,mode:instForm.mode,port:instForm.port||null});
+        toast('实例 '+d.instance.name+' 已创建（端口 '+d.instance.mixed_port+'）');
+        Object.assign(instForm,{name:'',proxy:'',mode:'rule',port:null});
+        instOpen.value=false; refresh();
+      } catch(e){ ask('创建失败', e.message, '知道了', null); }
+    }
+    async function actInstance(i, op) {
+      i._busy=true;
+      try {
+        await post('/api/instances/'+op,{name:i.name});
+        toast('实例 '+i.name+(op==='start'?' 已启动 · 127.0.0.1:'+i.mixed_port:' 已停止'));
+      } catch(e){ ask(op+'失败', e.message, '知道了', null); }
+      refresh();
+    }
+    async function delInstance(i) {
+      if (!await ask('删除实例','确定删除实例「'+i.name+'」？运行中会先停止，不可恢复。')) return;
+      try { await api('/api/instances?name='+encodeURIComponent(i.name),{method:'DELETE'}); toast('已删除 '+i.name); refresh(); }
+      catch(e){ ask('删除失败', e.message, '知道了', null); }
+    }
+    function copyAddr(i) {
+      navigator.clipboard.writeText('http://127.0.0.1:'+i.mixed_port+'\nsocks5://127.0.0.1:'+i.mixed_port)
+        .then(()=>toast('已复制 127.0.0.1:'+i.mixed_port+'（http/socks）'))
+        .catch(()=>toast('复制失败'));
+    }
+
+    const logsText = ref(''), autoLogs = ref(true);
+    const logsTail = computed(()=>{ const l=(logsText.value||'').trimEnd().split('\n'); return l.slice(-10).join('\n'); });
+    async function loadLogs(){ try{ logsText.value=(await api('/api/logs')).logs||''; }catch(e){ logsText.value=''; } }
+    function downloadLogs(){
+      const a=document.createElement('a');
+      a.href=URL.createObjectURL(new Blob([logsText.value],{type:'text/plain'}));
+      a.download='aurorabox-'+new Date().toISOString().slice(0,19)+'.log';
+      a.click(); URL.revokeObjectURL(a.href);
+    }
+
+    const sbShort = ref(''), cliVersion = ref(''), paths = reactive({});
+    async function loadInfo(){
+      try{ const v=await api('/api/version'); cliVersion.value=v.cli_version||''; sbShort.value=(v.version||'').split('\n')[0]||''; }catch(e){}
+      try{ Object.assign(paths, await api('/api/paths')); }catch(e){}
+    }
+
+    function fmtB(n){
+      if(!n) return '0 B';
+      const u=['B','KB','MB','GB','TB']; let i=0;
+      while(n>=1024&&i<u.length-1){n/=1024;i++;}
+      return n.toFixed(n>=100||i===0?0:1)+' '+u[i];
+    }
+    const fmtBps = n => fmtB(n)+'/s';
+
+    // ── 本地端口连通性测试 ──
+    const testPorts = ref([]);
+    const targetUrl = ref('https://www.gstatic.com/generate_204');
+    const customPort = ref(null), customResult = ref(null), customBusy = ref(false);
+    const testingAll = ref(false);
+    async function loadTestPorts() {
+      try {
+        const d = await api('/api/test/ports');
+        const seen = new Set();
+        const map = new Map(testPorts.value.map(p => [p.kind+'-'+p.port, p]));
+        const next = (d.ports||[]).map(p => {
+          const key = p.kind+'-'+p.port;
+          seen.add(key);
+          const old = map.get(key);
+          if (old) { old.name = p.name; old.running = p.running; return old; }
+          return Object.assign(p, { _http:null, _socks:null, _busy:false });
+        });
+        testPorts.value = next;
+      } catch(e){}
+    }
+    async function runTest(p, kind) {
+      if (!targetUrl.value.startsWith('http')) { toast('目标 URL 需以 http(s):// 开头'); return; }
+      settings.test_url = targetUrl.value; saveSettings();
+      p._busy = true;
+      try { const d = await post('/api/test/local', { port:p.port, target:targetUrl.value }); p['_'+kind] = d[kind]; }
+      catch(e) { p['_'+kind] = { ok:false, status:0, ms:0, error:e.message }; }
+      finally { p._busy = false; }
+    }
+    async function runAll() {
+      testingAll.value = true;
+      await loadTestPorts();
+      for (const p of testPorts.value) {
+        await runTest(p, 'http');
+        await runTest(p, 'socks');
+      }
+      testingAll.value = false;
+      toast('全部测试完成');
+    }
+    async function runCustom() {
+      if (!customPort.value) return;
+      settings.test_url = targetUrl.value; saveSettings();
+      customBusy.value = true;
+      try { customResult.value = await post('/api/test/local', { port:customPort.value, target:targetUrl.value }); }
+      catch(e) { customResult.value = { http:{ok:false,status:0,ms:0,error:e.message}, socks:{ok:false,status:0,ms:0,error:e.message} }; }
+      finally { customBusy.value = false; }
+    }
+    function chipClass(r) { return !r ? 'idle' : (r.ok ? 'ok' : 'err'); }
+    function chipText(r) {
+      if (!r) return '未测';
+      if (r.ok) return '✓ ' + (r.status||204) + ' · ' + r.ms + 'ms';
+      return '✗ ' + (r.error || ('HTTP '+r.status)) + (r.ms ? ' · '+r.ms+'ms' : '');
+    }
+
+    onMounted(()=>{
+      loadStatus(); loadInfo(); loadProxies(); refresh(); loadLogs(); loadTestPorts(); loadSystem(); loadSettings();
+      setInterval(loadStatus,2000);
+      setInterval(()=>{ if(autoLogs.value) loadLogs(); },2000);
+      setInterval(loadTraffic, 2000);
+      setInterval(()=>{ if(page.value==='instances') refresh(); if(page.value==='test') loadTestPorts(); },4000);
+    });
+
+    return {
+      page,nav,toasts,dismissToast,modal,modalPick,
+      engine,engineLabel,starting,toggleEngine,traffic,settings,persist,setMode,isRoot,onSettingsModeChange,mLabel,toggleSysproxy,
+      saveSettings,loadSettings,toggleAllowLan,toggleAutoStart,clearSysproxyNow,restartEngineNow,sysInfo,
+      loginRequired,loginUser,loginPass,loginErr,doLogin,doLogout,getToken,secPass,
+      proxies,loadProxies,badgeClass,badgeText,impOpen,impText,importing,doImport,activateProxy,delProxy,
+      testingProxies,testProxy,testAllProxies,delayChip,
+      instances,instOpen,instForm,createInstance,actInstance,delInstance,refresh,runningInstances,copyAddr,
+      testPorts,targetUrl,customPort,customResult,customBusy,testingAll,loadTestPorts,runTest,runAll,runCustom,chipClass,chipText,
+      logsText,logsTail,autoLogs,loadLogs,downloadLogs,
+      sbShort,cliVersion,paths,fmtB,fmtBps,
+    };
+  },
+}).mount('#app');
+});
+</script>
+</body>
 </html>
