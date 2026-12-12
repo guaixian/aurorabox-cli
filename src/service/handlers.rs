@@ -1242,17 +1242,44 @@ pub async fn engine_update(
         .unwrap_or("unknown")
         .to_string();
 
-    // Install into the cached path (backup the old one) and pin it.
+    // Install into the cached path. Never write over the destination directly:
+    // the running engine may be executing it (Linux: ETXTBSY). Instead stage a
+    // temp file next to the destination and rename it into place (rename is
+    // atomic and allowed while the old inode is in use).
     let dest = crate::utils::sing_box::cached_singbox_path();
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     }
     let previous = crate::utils::sing_box::get_singbox_version().unwrap_or_else(|_| "unknown".into());
+    let staging = dest.with_file_name(format!(".sing-box.new-{}", std::process::id()));
+    let _ = std::fs::remove_file(&staging);
+    std::fs::copy(&extracted, &staging)
+        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, format!("写入临时文件失败: {}", e)))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = std::fs::metadata(&staging) {
+            let mut perms = meta.permissions();
+            perms.set_mode(0o755);
+            let _ = std::fs::set_permissions(&staging, perms);
+        }
+    }
     if dest.exists() {
         let backup = dest.with_extension("bak");
-        let _ = std::fs::copy(&dest, &backup);
+        let _ = std::fs::remove_file(&backup);
+        if std::fs::rename(&dest, &backup).is_err() {
+            // Fallback: plain copy for the backup (read-only access works even
+            // while the binary is running).
+            let _ = std::fs::copy(&dest, &backup);
+        }
     }
-    std::fs::copy(&extracted, &dest).map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    if let Err(e) = std::fs::rename(&staging, &dest) {
+        let _ = std::fs::remove_file(&staging);
+        return Err(err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("替换引擎失败（{}）。若引擎正在运行，请停止后重试。", e),
+        ));
+    }
     crate::utils::sing_box::set_prefer_cached();
     let _ = std::fs::remove_dir_all(&tmp_dir);
 

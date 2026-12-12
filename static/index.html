@@ -12,9 +12,16 @@
 @keyframes vf{from{opacity:0}}
 .vm-box{background:var(--bg-card);border:.5px solid var(--border);border-radius:14px;width:calc(100vw - 48px);max-width:400px;padding:20px;box-shadow:0 20px 60px rgba(0,0,0,.35);animation:vp .18s cubic-bezier(.2,.9,.3,1.1)}
 @keyframes vp{from{opacity:0;transform:scale(.95) translateY(10px)}}
+.vm-head{display:flex;gap:12px;align-items:flex-start}
+.vm-icon{width:30px;height:30px;border-radius:8px;flex-shrink:0;display:flex;align-items:center;justify-content:center}
+.vm-icon.info{background:color-mix(in srgb,var(--blue) 15%,transparent);color:var(--blue)}
+.vm-icon.warn{background:color-mix(in srgb,var(--orange) 15%,transparent);color:var(--orange)}
+.vm-icon.err{background:color-mix(in srgb,var(--red) 15%,transparent);color:var(--red)}
 .vm-box h3{font-size:14px;font-weight:600;margin-bottom:6px;color:var(--text)}
 .vm-box p{font-size:12.5px;line-height:1.7;color:var(--text2);white-space:pre-wrap;word-break:break-word}
 .vm-acts{display:flex;gap:8px;justify-content:flex-end;margin-top:18px}
+.btn.ghost{background:transparent;border-color:var(--border);color:var(--text2)}
+.btn.ghost:hover{background:var(--bg-fill)}
 .vt-wrap{position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:3000;display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none}
 .vt-item{background:var(--bg-card);border:.5px solid var(--border-s);color:var(--text);padding:8px 16px;border-radius:var(--r);font-size:12px;font-weight:500;box-shadow:0 8px 28px rgba(0,0,0,.3);animation:vt .2s ease;max-width:76vw}
 @keyframes vt{from{opacity:0;transform:translateY(-8px)}}
@@ -414,15 +421,6 @@
                   <div class="text-muted" style="font-size:11px">当前 {{ sbShort || '未知' }}<span v-if="sbLatest"> · 最新 {{ sbLatest }}</span></div>
                 </div>
                 <button class="btn sm" :disabled="checkingUpd" @click="checkEngineLatest"><span v-if="checkingUpd" class="vspin"></span> 检查更新</button>
-              </div>
-              <div class="list-row" style="cursor:default;gap:12px;flex-wrap:wrap">
-                <div class="grow" style="min-width:160px">
-                  <div style="font-size:13px">更新下载方式</div>
-                  <div class="text-muted" style="font-size:11px">直连 / 本地端口 / 指定节点（临时引擎下载）</div>
-                </div>
-                <select class="vin" style="width:230px" v-model="updProxy">
-                  <option v-for="o in updOptions" :key="o.v" :value="o.v">{{ o.t }}</option>
-                </select>
                 <button class="btn sm primary" :disabled="updatingEngine" @click="updateEngine">
                   <svg class="i"><use href="#i-download"/></svg><span v-if="updatingEngine" class="vspin"></span> 更新到最新
                 </button>
@@ -436,6 +434,15 @@
                 <button class="btn sm primary" :disabled="updatingApp" @click="updateApp">
                   <svg class="i"><use href="#i-download"/></svg><span v-if="updatingApp" class="vspin"></span> 更新到最新
                 </button>
+              </div>
+              <div class="list-row" style="cursor:default;gap:12px;flex-wrap:wrap">
+                <div class="grow" style="min-width:160px">
+                  <div style="font-size:13px">更新下载方式</div>
+                  <div class="text-muted" style="font-size:11px">直连 / 本地端口 / 指定节点（临时引擎下载）</div>
+                </div>
+                <select class="vin" style="width:230px" v-model="updProxy">
+                  <option v-for="o in updOptions" :key="o.v" :value="o.v">{{ o.t }}</option>
+                </select>
               </div>
             </div>
           </div>
@@ -493,9 +500,16 @@
   <!-- 弹窗（替代 alert/confirm） -->
   <div class="vm-ovl" v-if="modal" @mousedown.self="modalPick(false)">
     <div class="vm-box" role="dialog">
-      <h3>{{modal.title}}</h3><p>{{modal.msg}}</p>
+      <div class="vm-head">
+        <div class="vm-icon" :class="modal.icon || 'info'">
+          <svg class="i" style="width:16px;height:16px"><use href="#i-info"/></svg>
+        </div>
+        <div style="min-width:0;flex:1">
+          <h3>{{modal.title}}</h3><p>{{modal.msg}}</p>
+        </div>
+      </div>
       <div class="vm-acts">
-        <button v-for="(b,bi) in modal.buttons" :key="bi" class="btn" :class="{'primary':bi===0}" @click="modalPick(b.value)">{{b.label}}</button>
+        <button v-for="(b,bi) in modal.buttons" :key="bi" class="btn" :class="bi===0 ? 'primary' : 'ghost'" @click="modalPick(b.value)">{{b.label}}</button>
       </div>
     </div>
   </div>
@@ -547,9 +561,12 @@ createApp({
 
     const modal = ref(null);
     let modalRes = null;
-    function ask(title, msg, okLabel='确定', cancelLabel='取消') {
+    function ask(title, msg, okLabel='确定', cancelLabel='取消', icon='info') {
       return new Promise(res => {
-        modal.value = { title, msg, buttons: [{label:okLabel,value:true},...(cancelLabel?[{label:cancelLabel,value:false}]:[])] };
+        modal.value = {
+          title, msg, icon,
+          buttons: [{label:okLabel,value:true}, ...(cancelLabel?[{label:cancelLabel,value:false}]:[])],
+        };
         modalRes = res;
       });
     }
@@ -675,14 +692,14 @@ createApp({
       }, 1000);
     }
     async function updateApp() {
-      const ok = await ask('更新 AuroraBox', `将通过「${updProxyLabel()}」下载并安装最新程序版本。\n更新完成后需要重启服务生效。`, ['开始更新','取消'], 'warn');
+      const ok = await ask('更新 AuroraBox', `将通过「${updProxyLabel()}」下载并安装最新程序版本。\n更新完成后需要重启服务生效。`, '开始更新', '取消', 'warn');
       if (!ok) return;
       updatingApp.value = true;
       try {
         const d = await post('/api/app/update', { proxy: updProxy.value, restart: false });
         appLatest.value = d.latest || appLatest.value;
         toast(`程序已更新：v${d.previous} → ${d.installed}`);
-        const restart = await ask('更新完成', '新版本已安装，是否立即重启服务以应用新版本？');
+        const restart = await ask('更新完成', '新版本已安装，是否立即重启服务以应用新版本？', '立即重启', '稍后', 'info');
         if (restart) await doAppRestart();
       } catch(e) { ask('更新失败', e.message, '知道了', null); }
       finally { updatingApp.value = false; }
@@ -698,7 +715,7 @@ createApp({
       finally { checkingUpd.value = false; }
     }
     async function updateEngine() {
-      const ok = await ask('更新 sing-box', `将通过「${updProxyLabel()}」下载并安装最新 sing-box。\n更新过程中请勿关闭页面。`, ['开始更新','取消'], 'warn');
+      const ok = await ask('更新 sing-box', `将通过「${updProxyLabel()}」下载并安装最新 sing-box。\n更新过程中请勿关闭页面。`, '开始更新', '取消', 'warn');
       if (!ok) return;
       updatingEngine.value = true;
       try {
@@ -707,7 +724,7 @@ createApp({
         toast(`已更新：${d.previous} → ${d.installed}`);
         await loadInfo();
         if (engine.kind === 'running') {
-          const restart = await ask('需要重启引擎', '新版本已安装，是否立即重启引擎使其生效？');
+          const restart = await ask('需要重启引擎', '新版本已安装，是否立即重启引擎使其生效？', '重启引擎', '稍后', 'warn');
           if (restart) await restartEngineNow();
         }
       } catch(e) { ask('更新失败', e.message, '知道了', null); }
